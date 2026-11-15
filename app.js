@@ -4284,9 +4284,12 @@
           x: 90 + Math.random() * (width - 180),
           y: 40 + Math.random() * 30,
           vx: (Math.random() - 0.5) * 1.5,
-          vy: 0.2 + Math.random() * 0.4,
+          vy: 0.4 + Math.random() * 0.4,
           radius: 20,
-          arrived: false
+          arrived: false,
+          stuckFrames: 0,
+          lastX: 0,
+          lastY: 0
         });
       }
     });
@@ -4673,16 +4676,20 @@
           c.x += c.vx;
           c.y += c.vy;
 
-          // Wall collision
-          if (c.x - c.radius < 10) {
-            c.x = 10 + c.radius;
-            c.vx = -c.vx * 0.75 + 0.5;
-          } else if (c.x + c.radius > width - 10) {
-            c.x = width - 10 - c.radius;
-            c.vx = -c.vx * 0.75 - 0.5;
+          // Wall collision (벽에 달라붙지 않고 즉시 중앙 아래로 튕겨 나감)
+          if (c.x - c.radius < 15) {
+            c.x = 15 + c.radius;
+            c.vx = Math.abs(c.vx) * 0.8 + 2.8; // 안쪽으로 강하게 튕김
+            c.vy = Math.max(c.vy, 2.0) + 0.6; // 아래로 굴러떨어지게 추진
+            AudioEngine.playTick();
+          } else if (c.x + c.radius > width - 15) {
+            c.x = width - 15 - c.radius;
+            c.vx = -Math.abs(c.vx) * 0.8 - 2.8; // 안쪽으로 강하게 튕김
+            c.vy = Math.max(c.vy, 2.0) + 0.6; // 아래로 굴러떨어지게 추진
+            AudioEngine.playTick();
           }
 
-          // Pegs collision
+          // Pegs collision (장애물과 충돌 시 사방으로 통통 튐)
           pegs.forEach(p => {
             const dx = c.x - p.x;
             const dy = c.y - p.y;
@@ -4695,8 +4702,12 @@
               c.x += nx * overlap;
               c.y += ny * overlap;
               const dot = c.vx * nx + c.vy * ny;
-              c.vx -= (1 + 0.65) * dot * nx + (Math.random() - 0.5) * 0.5;
-              c.vy -= (1 + 0.65) * dot * ny;
+              c.vx -= (1 + 0.7) * dot * nx + (Math.random() - 0.5) * 0.6;
+              c.vy -= (1 + 0.7) * dot * ny;
+              // 페그 바로 위에 얹히지 않도록 약간의 좌우 킥 부여
+              if (Math.abs(nx) < 0.25 && ny < 0) {
+                c.vx += (Math.random() > 0.5 ? 1.8 : -1.8);
+              }
               AudioEngine.playTick();
             }
           });
@@ -4728,11 +4739,25 @@
             }
           });
 
-          // Anti-sticking: 코인이 장애물 위에 끼어서 정체되는 현상 방지
-          if (Math.hypot(c.vx, c.vy) < 0.6) {
-            c.vy += 0.8;
-            c.vx += (Math.random() - 0.5) * 1.5;
+          // 하단 핑퐁 날개 구간(y > 4700) 결승선 직진 추진력 (골인 보장)
+          if (c.y > 4700 && c.y < finishY) {
+            c.vy += 0.35;
           }
+
+          // 🚨 [코인 절대 갇힘 방지 Fail-Safe]: 18프레임(약 0.3초) 동안 이동량이 2.5px 미만이면 즉시 탈출 킥!
+          const coinMoveDist = Math.hypot(c.x - (c.lastX || c.x), c.y - (c.lastY || c.y));
+          if (coinMoveDist < 2.5) {
+            c.stuckFrames = (c.stuckFrames || 0) + 1;
+            if (c.stuckFrames > 18) {
+              c.stuckFrames = 0;
+              c.vy += 3.5; // 아래로 쾅!
+              c.vx += (c.x > width / 2 ? -3.0 : 3.0) + (Math.random() - 0.5) * 2.0;
+            }
+          } else {
+            c.stuckFrames = Math.max(0, (c.stuckFrames || 0) - 1);
+          }
+          c.lastX = c.x;
+          c.lastY = c.y;
 
           // Finish Line collision
           if (c.y >= finishY && !c.arrived) {
@@ -5030,13 +5055,15 @@
           color: color,
           x: 100 + Math.random() * 80,
           y: 70 + Math.random() * 40,
-          vx: 1.5 + Math.random() * 1.0,
-          vy: 0.5 + Math.random() * 0.5,
+          vx: 2.0 + Math.random() * 1.0,
+          vy: 0.8 + Math.random() * 0.5,
           radius: 18,
           arrived: false,
           currentRailIndex: 0,
           reverseCooldown: 0,
-          stuckFrames: 0
+          stuckFrames: 0,
+          lastX: 0,
+          lastY: 0
         });
       }
     });
@@ -5403,94 +5430,132 @@
         marbles.forEach(m => {
           if (m.arrived) return;
 
-          // Track Guiding Physics
+          // Track Guiding Physics (U턴 트랩 없는 완벽한 연속 롤러코스터 주행)
           let onTrack = false;
-          let bestNx = 0;
-          let bestNy = 0;
-          let bestDist = 999;
 
+          // 1. 직선 도로 구간 물리
           roadStraights.forEach(rd => {
             const segDx = rd.x2 - rd.x1;
             const segDy = rd.y2 - rd.y1;
-            const t = Math.max(0, Math.min(1, ((m.x - rd.x1) * segDx + (m.y - rd.y1) * segDy) / rd.lengthSq));
+            // 구슬의 직선 투영 t (0 ~ 1)
+            const rawT = ((m.x - rd.x1) * segDx + (m.y - rd.y1) * segDy) / rd.lengthSq;
+            const t = Math.max(0, Math.min(1, rawT));
             const projX = rd.x1 + t * segDx;
             const projY = rd.y1 + t * segDy;
             const dist = Math.hypot(m.x - projX, m.y - projY);
 
-            if (dist <= ROAD_WIDTH / 2 + 25) {
+            // 도로 영향권 (125px 도로 폭)
+            if (dist <= (ROAD_WIDTH / 2) + 20 && rawT >= -0.05 && rawT <= 1.05) {
               onTrack = true;
               const angle = Math.atan2(segDy, segDx);
               const trackDirX = Math.cos(angle);
               const trackDirY = Math.sin(angle);
 
-              // Downhill propulsion along road
-              m.vx += trackDirX * 0.18;
-              m.vy += trackDirY * 0.18;
+              // 도로 하향 가속 (경사면 주행 추진력)
+              m.vx += trackDirX * 0.22;
+              m.vy += trackDirY * 0.22;
 
-              // Center pull
+              // 도로 중심선으로 당기는 약한 복원력
               const offX = m.x - projX;
               const offY = m.y - projY;
-              m.vx -= offX * 0.025;
-              m.vy -= offY * 0.025;
+              m.vx -= offX * 0.02;
+              m.vy -= offY * 0.02;
 
-              // Guardrail containment
+              // U턴 출입구(도로 끝자락 rawT > 0.88 또는 rawT < 0.12)에서는 끝을 열어두어 구슬이 자유롭게 U턴으로 진입하게 함
+              const isNearEnd = (rawT > 0.88 && rd.id < railNum - 1) || (rawT < 0.12 && rd.id > 0);
               const maxDist = (ROAD_WIDTH / 2) - m.radius;
-              if (dist > maxDist) {
+
+              if (!isNearEnd && dist > maxDist) {
+                // 도로 옆면 가드레일 튕김
                 const normX = offX / (dist || 1);
                 const normY = offY / (dist || 1);
                 m.x = projX + normX * maxDist;
                 m.y = projY + normY * maxDist;
                 const dot = m.vx * normX + m.vy * normY;
                 if (dot > 0) {
-                  m.vx -= 1.6 * dot * normX;
-                  m.vy -= 1.6 * dot * normY;
+                  m.vx -= 1.5 * dot * normX;
+                  m.vy -= 1.5 * dot * normY;
                   AudioEngine.playTick();
                 }
               }
             }
           });
 
-          // U-Turn containment
+          // 2. U-Turn Elbows 물리 (원호 각도 범위 내에서 강력한 회전 추진력 부여)
           uTurnElbows.forEach(ut => {
             const dx = m.x - ut.centerX;
             const dy = m.y - ut.centerY;
             const dist = Math.hypot(dx, dy);
 
-            if (dist >= 10 && dist <= ut.radius + ROAD_WIDTH / 2 + 25) {
+            // 오른쪽 U턴: x >= ut.centerX - 15 (오른쪽 반원 영역)
+            // 왼쪽 U턴: x <= ut.centerX + 15 (왼쪽 반원 영역)
+            const isInSemiCircle = ut.isRight ? (m.x >= ut.centerX - 15) : (m.x <= ut.centerX + 15);
+
+            if (isInSemiCircle && dist >= 10 && dist <= ut.radius + (ROAD_WIDTH / 2) + 30) {
               onTrack = true;
               const angle = Math.atan2(dy, dx);
+              
+              // 회전 접선 방향 (반시계 / 시계 회전으로 아래로 흐름)
               const tangX = ut.isRight ? -Math.sin(angle) : Math.sin(angle);
               const tangY = ut.isRight ? Math.cos(angle) : -Math.cos(angle);
 
-              m.vx += tangX * 0.22;
-              m.vy += tangY * 0.22;
+              // U턴을 시원하게 탈출시키는 강력한 회전 가속도 (0.42)
+              m.vx += tangX * 0.42;
+              m.vy += Math.max(0.15, tangY * 0.42);
 
-              // Radial containment
-              const targetDist = ut.radius;
-              const radDiff = dist - targetDist;
-              m.vx -= (dx / dist) * radDiff * 0.04;
-              m.vy -= (dy / dist) * radDiff * 0.04;
+              // 반원 궤도 중심 반경 50 유지 (Radial Guidance)
+              const radDiff = dist - ut.radius;
+              m.vx -= (dx / dist) * radDiff * 0.05;
+              m.vy -= (dy / dist) * radDiff * 0.05;
+
+              // U턴 출구(각도 PI/2 부근)에 도달하면 다음 도로 방향으로 즉시 발사!
+              if (ut.isRight && angle > 0.9) {
+                m.vx = Math.min(m.vx, -3.2); // 다음 레일(왼쪽 아래)로 슛!
+                m.vy = Math.max(m.vy, 2.0);
+              } else if (!ut.isRight && (angle < -0.9 || angle > 2.2)) {
+                m.vx = Math.max(m.vx, 3.2); // 다음 레일(오른쪽 아래)로 슛!
+                m.vy = Math.max(m.vy, 2.0);
+              }
             }
           });
 
-          // General physics drag
+          // 기본 물리 감속 및 중력
           m.vx *= 0.985;
           m.vy *= 0.985;
-          m.vy += 0.08; // Base Gravity
+          m.vy += 0.14; // 상시 아래 방향 중력
           m.x += m.vx;
           m.y += m.vy;
 
-          // Anti-sticking: 구슬이 정체되거나 끼이지 않도록 강력한 안티스틱 가속
-          if (Math.hypot(m.vx, m.vy) < 1.0) {
+          // 🚨 [절대 갇힘 방지 Fail-Safe]: 이전 위치 대비 이동량이 2.5px 미만이면 정체 감지
+          const moveDist = Math.hypot(m.x - (m.lastX || m.x), m.y - (m.lastY || m.y));
+          if (moveDist < 2.5) {
             m.stuckFrames = (m.stuckFrames || 0) + 1;
-            if (m.stuckFrames > 45) { // 0.75초 정체 시
-              m.vy += 1.8;
-              m.vx += (m.x < 430 ? 1.0 : -1.0);
-              m.reverseCooldown = 120;
+            if (m.stuckFrames > 22) { // 약 0.35초 정체 시 무조건 강제 탈출!
+              m.stuckFrames = 0;
+              m.reverseCooldown = 150;
+              
+              // 현재 구슬 위치에 따라 다음 진행 방향으로 강력 추진!
+              if (m.x > 620) {
+                // 오른쪽 코너 부근에서 갇힘 -> U턴을 돌아 왼쪽 아래로 튕김
+                m.vx = -4.5;
+                m.vy = 3.5;
+                m.y += 14;
+              } else if (m.x < 240) {
+                // 왼쪽 코너 부근에서 갇힘 -> U턴을 돌아 오른쪽 아래로 튕김
+                m.vx = 4.5;
+                m.vy = 3.5;
+                m.y += 14;
+              } else {
+                // 트랙 중간 정체 -> 아래로 슝 밀어줌
+                m.vy += 3.5;
+                m.vx += (Math.random() - 0.5) * 4.0;
+              }
             }
           } else {
-            m.stuckFrames = 0;
+            m.stuckFrames = Math.max(0, (m.stuckFrames || 0) - 1);
           }
+          m.lastX = m.x;
+          m.lastY = m.y;
 
           if (m.reverseCooldown && m.reverseCooldown > 0) {
             m.reverseCooldown--;
