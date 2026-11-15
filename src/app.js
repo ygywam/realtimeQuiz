@@ -754,20 +754,29 @@
   function subscribeRoom(roomId, callback) {
     let unsubscribed = false;
     let hasData = false;
+    let lastNotifiedJson = null;
+
+    const notify = (data) => {
+      if (unsubscribed || !data) return;
+      const json = JSON.stringify(data);
+      if (json === lastNotifiedJson) return; // 내용 변동 없음 -> 깜빡임 유발 불필요한 재렌더링 원천 차단!
+      lastNotifiedJson = json;
+      hasData = true;
+      saveLocalRoom(roomId, data);
+      callback(data);
+    };
 
     // 0. 로컬 스토리지 데이터 즉시 확인
     const localInit = getLocalRoom(roomId);
     if (localInit) {
-      hasData = true;
-      callback(localInit);
+      notify(localInit);
     }
 
     // BroadcastChannel 실시간 메시지 수신 (동일 기기 창/탭 간 0ms 통신)
     const handleBroadcast = (event) => {
       if (unsubscribed) return;
       if (event.data?.type === 'ROOM_UPDATED' && event.data?.roomId === roomId && event.data?.data) {
-        hasData = true;
-        callback(event.data.data);
+        notify(event.data.data);
       }
     };
     broadcastChannel?.addEventListener('message', handleBroadcast);
@@ -778,8 +787,7 @@
       if (event.key === `demo_room_${roomId}` && event.newValue) {
         try {
           const parsed = JSON.parse(event.newValue);
-          hasData = true;
-          callback(parsed);
+          notify(parsed);
         } catch (e) {}
       }
     };
@@ -793,9 +801,7 @@
           if (unsubscribed) return;
           const val = snapshot.val();
           if (val !== null) {
-            hasData = true;
-            saveLocalRoom(roomId, val);
-            callback(val);
+            notify(val);
           }
         };
         roomRef.on('value', handler, (err) => {
@@ -813,9 +819,7 @@
     fetchFirebaseRest(`rooms/${roomId}`).then(data => {
       if (unsubscribed) return;
       if (data) {
-        hasData = true;
-        saveLocalRoom(roomId, data);
-        callback(data);
+        notify(data);
       }
     });
 
@@ -824,14 +828,11 @@
       if (unsubscribed) return;
       const data = await fetchFirebaseRest(`rooms/${roomId}`);
       if (!unsubscribed && data) {
-        hasData = true;
-        saveLocalRoom(roomId, data);
-        callback(data);
+        notify(data);
       } else if (!unsubscribed && !hasData) {
         const raw = getLocalRoom(roomId);
         if (raw) {
-          hasData = true;
-          callback(raw);
+          notify(raw);
         }
       }
     }, 1500);
@@ -3309,15 +3310,29 @@
       if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
       activeTimerQIndex = -1;
       const countNum = meta.countdownNumber !== undefined ? meta.countdownNumber : 3;
+      const existingCountdown = container.querySelector('#countdown-display-wrapper');
+      if (existingCountdown && existingCountdown.dataset.qindex == qIndex) {
+        const badge = existingCountdown.querySelector('#countdown-number-badge');
+        if (badge) {
+          const newText = countNum > 0 ? String(countNum) : '🚀 START!';
+          if (badge.textContent !== newText) {
+            badge.textContent = newText;
+            badge.classList.remove('pulse-active');
+            void badge.offsetWidth;
+            badge.classList.add('pulse-active');
+          }
+        }
+        return;
+      }
       container.innerHTML = `
-        <div class="quiz-display-container countdown-display-wrapper" style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 70vh; text-align: center;">
+        <div class="quiz-display-container countdown-display-wrapper" id="countdown-display-wrapper" data-qindex="${qIndex}" style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 70vh; text-align: center;">
           <div style="font-size: 1.6rem; color: #38bdf8; font-weight: bold; margin-bottom: 16px;">
             Q${qIndex + 1} / ${questions.length} 문제 카운트다운!
           </div>
           <h1 style="font-size: 2.3rem; color: #ffffff; margin-bottom: 24px; max-width: 800px; line-height: 1.4; font-weight: 900; text-shadow: 0 2px 10px rgba(0,0,0,0.6);">
             ${parseMath(currentQ.question || '')}
           </h1>
-          <div class="countdown-badge-pulse" style="font-size: 8rem; font-weight: 900; color: #fbbf24; text-shadow: 0 0 40px rgba(251, 191, 36, 0.8); margin: 20px 0;">
+          <div id="countdown-number-badge" class="countdown-badge-pulse pulse-active" style="font-size: 8rem; font-weight: 900; color: #fbbf24; text-shadow: 0 0 40px rgba(251, 191, 36, 0.8); margin: 20px 0; min-height: 140px; display: flex; align-items: center; justify-content: center;">
             ${countNum > 0 ? countNum : '🚀 START!'}
           </div>
           <p style="color: var(--text-muted); font-size: 1.2rem; margin-top: 16px;">잠시 후 문제가 시작됩니다!</p>
@@ -3399,7 +3414,7 @@
       container.innerHTML = `
         <div class="quiz-display-container" id="host-display-card" data-qindex="${qIndex}" data-status="${status}">
           <div class="quiz-top-bar">
-            <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <div class="quiz-top-bar-left">
               <span class="room-badge">Q ${qIndex + 1} / ${questions.length}</span>
               <button id="btn-go-home-display" class="btn btn-secondary" style="font-weight: bold; padding: 6px 14px; font-size: 0.9rem;">🏠 메인으로</button>
               <select id="select-theme-display" class="select-theme-dropdown" style="padding: 6px 12px; border-radius: 8px; background: #1e293b; color: #fff; border: 1px solid var(--border); font-size: 0.9rem; font-weight: bold; cursor: pointer;">
@@ -3409,15 +3424,17 @@
                 <option value="woodlock" ${getSavedTheme() === 'woodlock' ? 'selected' : ''}>🪵 우드락 보드</option>
               </select>
             </div>
-            <div id="display-timer" class="timer-badge">${isUnlimited ? '⏱️ 무제한 (의견 수렴)' : `⏱️ ${currentQ.timeLimit || 20}s`}</div>
-            <div style="display: flex; gap: 8px; align-items: center;">
+            <div class="quiz-top-bar-center">
+              <div id="display-timer" class="timer-badge">${isUnlimited ? '⏱️ 무제한 (의견 수렴)' : `⏱️ ${currentQ.timeLimit || 20}s`}</div>
+            </div>
+            <div class="quiz-top-bar-right">
               <button id="btn-toggle-results" class="btn btn-outline-sm" style="background: ${state.hideResults ? 'rgba(245, 158, 11, 0.4)' : 'rgba(245, 158, 11, 0.15)'}; border-color: #f59e0b; color: #fbbf24; font-weight: bold;">
                 ${state.hideResults ? '👁️ 결과 공개' : '🙈 결과 가리기'}
               </button>
               ${renderBgmVolumeControlHtml('host-display')}
-            </div>
-            <div style="font-size: 1.4rem; font-weight: bold; color: #38bdf8;">
-              제출 인원: <span id="resp-count">${responseCount}</span> / ${participantCount}명
+              <div style="font-size: 1.25rem; font-weight: bold; color: #38bdf8; white-space: nowrap;">
+                제출 인원: <span id="resp-count">${responseCount}</span> / ${participantCount}명
+              </div>
             </div>
           </div>
           <div class="question-card">
@@ -4034,40 +4051,68 @@
   function renderCoinRaceLobbyView(container, roomData, roomId, isTeacherControl) {
     const isStandalone = !!roomData.meta?.isStandaloneRace;
     const isMarble = roomData.meta?.raceType === 'marble';
+    const winMode = roomData.meta?.raceWinMode || 'first'; // 'first' (선착순 빠른 도착) | 'last' (꼴찌가 1등 - 최후 생존자)
+    const raceTheme = roomData.meta?.raceTheme || 'dark'; // 'dark' | 'light'
+    const isLight = raceTheme === 'light';
     const participants = Object.values(roomData.participants || {});
     participants.sort((a, b) => (b.score || 0) - (a.score || 0));
 
+    const cardBg = isLight ? '#ffffff' : '#0f172a';
+    const cardBorder = isLight ? '2px solid #cbd5e1' : '2px solid rgba(56, 189, 248, 0.3)';
+    const cardShadow = isLight ? '0 25px 60px rgba(0, 0, 0, 0.08)' : '0 25px 60px rgba(0, 0, 0, 0.7), 0 0 40px rgba(56, 189, 248, 0.15)';
+    const textMuted = isLight ? '#475569' : 'var(--text-muted)';
+    const titleGrad = isMarble ? 'linear-gradient(135deg, #0284c7, #2563eb)' : 'linear-gradient(135deg, #ea580c, #d97706)';
+
     container.innerHTML = `
-      <div class="quiz-display-container" id="coin-race-lobby-card" data-racetype="${isMarble ? 'marble' : 'pinball'}" style="padding: 36px 30px; max-width: 1080px; margin: 0 auto; text-align: center; background: #0f172a; border: 2px solid rgba(56, 189, 248, 0.3); border-radius: 24px; box-shadow: 0 25px 60px rgba(0, 0, 0, 0.7), 0 0 40px rgba(56, 189, 248, 0.15);">
+      <div class="quiz-display-container" id="coin-race-lobby-card" data-racetype="${isMarble ? 'marble' : 'pinball'}" style="padding: 36px 30px; max-width: 1080px; margin: 0 auto; text-align: center; background: ${cardBg}; border: ${cardBorder}; border-radius: 24px; box-shadow: ${cardShadow};">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; flex-wrap: wrap; gap: 12px;">
-          <h2 style="font-size: 2.2rem; background: ${isMarble ? 'linear-gradient(135deg, #0284c7, #2563eb)' : 'linear-gradient(135deg, #ea580c, #d97706)'}; -webkit-background-clip: text; -webkit-text-fill-color: transparent; font-weight: 900; margin: 0;">
+          <h2 style="font-size: 2.1rem; background: ${titleGrad}; -webkit-background-clip: text; -webkit-text-fill-color: transparent; font-weight: 900; margin: 0;">
             ${isMarble ? '🔮 선착순 구슬 롤러코스터 대기실' : '🎰 선착순 코인 핑퐁 낙하 대기실'}
           </h2>
-          <div style="display: flex; gap: 10px; align-items: center;">
-            <button type="button" id="btn-toggle-race-type" class="btn btn-outline-sm" style="font-weight: 900; font-size: 0.95rem; color: #38bdf8; border-color: #38bdf8; background: rgba(56, 189, 248, 0.15); cursor: pointer; padding: 8px 16px; border-radius: 10px;">
+          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            <button type="button" id="btn-toggle-race-type" class="btn btn-outline-sm" style="font-weight: 900; font-size: 0.9rem; color: #38bdf8; border-color: #38bdf8; background: ${isLight ? '#f0f9ff' : 'rgba(56, 189, 248, 0.15)'}; cursor: pointer; padding: 7px 14px; border-radius: 10px;">
               🔄 ${isMarble ? '🎰 핑퐁 낙하 모드로 전환' : '🔮 구슬 롤러코스터 모드로 전환'}
+            </button>
+            <button type="button" id="btn-toggle-win-mode" class="btn btn-outline-sm" style="font-weight: 900; font-size: 0.9rem; color: ${winMode === 'last' ? '#10b981' : '#f59e0b'}; border-color: ${winMode === 'last' ? '#10b981' : '#f59e0b'}; background: ${isLight ? (winMode === 'last' ? '#ecfdf5' : '#fffbeb') : (winMode === 'last' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.15)')}; cursor: pointer; padding: 7px 14px; border-radius: 10px;">
+              ${winMode === 'last' ? '🛡️ [승리] 꼴찌가 1등 (최후 생존자)' : '🥇 [승리] 선착순 1등 (빠른 도착)'}
+            </button>
+            <button type="button" id="btn-toggle-race-theme" class="btn btn-outline-sm" style="font-weight: 900; font-size: 0.9rem; color: ${isLight ? '#d97706' : '#94a3b8'}; border-color: ${isLight ? '#f59e0b' : 'rgba(255,255,255,0.2)'}; background: ${isLight ? '#fffbeb' : 'rgba(255,255,255,0.08)'}; cursor: pointer; padding: 7px 14px; border-radius: 10px;">
+              ${isLight ? '☀️ 밝은 테마' : '🌙 어두운 테마'}
             </button>
             ${renderBgmVolumeControlHtml('coin-lobby')}
           </div>
         </div>
 
-        <p style="font-size: 1.15rem; color: var(--text-muted); margin-bottom: 32px; line-height: 1.6; font-weight: 600;">
+        <p style="font-size: 1.15rem; color: ${textMuted}; margin-bottom: 30px; line-height: 1.6; font-weight: 600;">
           지정된 🪙 <strong>${isMarble ? '구슬 개수' : '코인 개수'}</strong>를 가지고 출발선에 집결했습니다!<br>
-          ${isMarble ? '지그재그 롤러코스터 트랙과 역주행 범퍼를 뚫고 가장 먼저 도착선을 통과하는 우승자가 가려집니다!' : '핑퐁 핀볼 장애물과 서로 부딪히며 가장 먼저 도착선(Bottom)을 통과하는 선착순 우승자가 가려집니다!'}
+          ${winMode === 'last' 
+            ? (isMarble 
+                ? '⚡ 굴곡 트랙과 역주행 방해물을 버티며 <strong>가장 늦게 도착하는 최후의 생존자</strong>가 1등 챔피언이 됩니다!' 
+                : '🏓 촘촘한 핀볼 장애물에 걸려 오래 버티며 <strong>가장 마지막에 떨어지는 최후의 생존자</strong>가 1등 챔피언이 됩니다!') 
+            : (isMarble 
+                ? '지그재그 롤러코스터 트랙과 역주행 범퍼를 뚫고 <strong>가장 먼저 도착선을 통과하는 우승자</strong>가 가려집니다!' 
+                : '핑퐁 핀볼 장애물과 서로 부딪히며 <strong>가장 먼저 도착선(Bottom)을 통과하는 선착순 우승자</strong>가 가려집니다!')}
         </p>
 
-        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 18px; margin-bottom: 38px; max-height: 52vh; overflow-y: auto; padding: 10px;">
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 18px; margin-bottom: 36px; max-height: 52vh; overflow-y: auto; padding: 10px;">
           ${participants.map((p, idx) => {
             const coins = getCoinAllocationForParticipant(p, idx, participants.length);
             const isFirst = idx === 0;
+            const pBg = isLight ? (isFirst ? '#fffbeb' : '#f8fafc') : '#1e293b';
+            const pBorder = isLight ? (isFirst ? '2px solid #f59e0b' : '1.5px solid #e2e8f0') : (isFirst ? '2px solid #f59e0b' : '1.5px solid rgba(255, 255, 255, 0.12)');
+            const pShadow = isLight ? (isFirst ? '0 4px 18px rgba(245, 158, 11, 0.2)' : '0 4px 12px rgba(0,0,0,0.04)') : (isFirst ? '0 0 25px rgba(245, 158, 11, 0.35)' : '0 4px 14px rgba(0,0,0,0.4)');
+            const nameColor = isLight ? '#0f172a' : '#ffffff';
+            const boxBg = isLight ? '#f1f5f9' : '#090d16';
+            const boxBorder = isLight ? '1px solid #cbd5e1' : (isFirst ? '1px solid #f59e0b' : '1px solid rgba(56, 189, 248, 0.4)');
+
             return `
-              <div style="background: #1e293b; border: ${isFirst ? '2px solid #f59e0b' : '1.5px solid rgba(255, 255, 255, 0.12)'}; border-radius: 18px; padding: 18px 14px; text-align: center; box-shadow: ${isFirst ? '0 0 25px rgba(245, 158, 11, 0.35)' : '0 4px 14px rgba(0,0,0,0.4)'}; transition: transform 0.2s ease;">
+              <div style="background: ${pBg}; border: ${pBorder}; border-radius: 18px; padding: 18px 14px; text-align: center; box-shadow: ${pShadow}; transition: transform 0.2s ease;">
                 <div style="display: flex; justify-content: center; margin-bottom: 10px;">${renderAvatarBadgeHtml(p.avatar || '🐶', 64)}</div>
-                <div style="font-size: 1.25rem; font-weight: 900; color: #ffffff; margin-bottom: 2px; text-shadow: 0 1px 3px rgba(0,0,0,0.5);">${escapeHtml(p.nickname)}</div>
-                <div style="font-size: 0.92rem; color: ${isFirst ? '#fbbf24' : '#38bdf8'}; font-weight: 700; margin-bottom: 12px;">${isStandalone ? '참가자' : `퀴즈 ${idx + 1}위 (${p.score || 0}점)`}</div>
-                <div style="background: #090d16; border: 1px solid ${isFirst ? '#f59e0b' : 'rgba(56, 189, 248, 0.4)'}; border-radius: 12px; padding: 8px; font-size: 1.25rem; font-weight: 900; color: ${isMarble ? '#38bdf8' : '#fbbf24'}; display: flex; align-items: center; justify-content: center; gap: 4px;">
+                <div style="font-size: 1.25rem; font-weight: 900; color: ${nameColor}; margin-bottom: 2px; text-shadow: ${isLight ? 'none' : '0 1px 3px rgba(0,0,0,0.5)'};">${escapeHtml(p.nickname)}</div>
+                <div style="font-size: 0.92rem; color: ${isFirst ? '#d97706' : '#0284c7'}; font-weight: 700; margin-bottom: 12px;">${isStandalone ? '참가자' : `퀴즈 ${idx + 1}위 (${p.score || 0}점)`}</div>
+                <div style="background: ${boxBg}; border: ${boxBorder}; border-radius: 12px; padding: 8px; font-size: 1.25rem; font-weight: 900; color: ${isMarble ? '#0284c7' : '#ea580c'}; display: flex; align-items: center; justify-content: center; gap: 4px;">
                   <span>${isMarble ? '🔮'.repeat(coins) : '🪙'.repeat(coins)}</span>
-                  <span style="font-size: 0.95rem; color: #e2e8f0; margin-left: 4px;">(${coins}개)</span>
+                  <span style="font-size: 0.95rem; color: ${isLight ? '#475569' : '#e2e8f0'}; margin-left: 4px;">(${coins}개)</span>
                 </div>
               </div>
             `;
@@ -4091,6 +4136,20 @@
       const nextType = isMarble ? 'pinball' : 'marble';
       if (roomData.meta) roomData.meta.raceType = nextType;
       await updateRoomMeta(state.roomId, { raceType: nextType });
+      renderCoinRaceLobbyView(container, roomData, roomId, isTeacherControl);
+    });
+
+    document.getElementById('btn-toggle-win-mode')?.addEventListener('click', async () => {
+      const nextMode = winMode === 'last' ? 'first' : 'last';
+      if (roomData.meta) roomData.meta.raceWinMode = nextMode;
+      await updateRoomMeta(state.roomId, { raceWinMode: nextMode });
+      renderCoinRaceLobbyView(container, roomData, roomId, isTeacherControl);
+    });
+
+    document.getElementById('btn-toggle-race-theme')?.addEventListener('click', async () => {
+      const nextTheme = isLight ? 'dark' : 'light';
+      if (roomData.meta) roomData.meta.raceTheme = nextTheme;
+      await updateRoomMeta(state.roomId, { raceTheme: nextTheme });
       renderCoinRaceLobbyView(container, roomData, roomId, isTeacherControl);
     });
 
@@ -4119,6 +4178,8 @@
       marbleRaceAnimId = null;
     }
 
+    const isLight = roomData.meta?.raceTheme === 'light';
+    const winMode = roomData.meta?.raceWinMode || 'first';
     const participants = Object.values(roomData.participants || {});
     participants.sort((a, b) => (b.score || 0) - (a.score || 0));
 
@@ -4126,7 +4187,7 @@
       <div class="quiz-display-container" style="padding: 16px; text-align: center; max-width: 1220px; margin: 0 auto;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
           <h2 style="font-size: 1.6rem; color: #f59e0b; font-weight: 900; margin: 0; display: flex; align-items: center; gap: 8px;">
-            🎰 선착순 핑퐁 코인 레이스
+            🎰 선착순 핑퐁 코인 레이스 ${winMode === 'last' ? '<span style="font-size: 0.95rem; color: #10b981; background: rgba(16, 185, 129, 0.15); padding: 3px 10px; border-radius: 8px; border: 1px solid #10b981;">🛡️ 꼴찌가 1등 (최후 생존자)</span>' : ''}
           </h2>
           <div style="display: flex; gap: 10px; align-items: center;">
             ${renderBgmVolumeControlHtml('coin-run')}
@@ -4137,19 +4198,19 @@
         </div>
 
         <div style="display: flex; gap: 16px; justify-content: center; align-items: flex-start; flex-wrap: wrap;">
-          <div style="position: relative; background: #090d16; border: 2.5px solid #f59e0b; border-radius: 20px; overflow: hidden; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8), 0 0 30px rgba(245, 158, 11, 0.25);">
-            <canvas id="coin-race-canvas" width="860" height="640" style="display: block; background: radial-gradient(circle at center, #0f172a 0%, #020617 100%); cursor: grab;"></canvas>
-            <button id="btn-reset-camera" class="btn btn-outline-sm" style="position: absolute; top: 12px; right: 12px; z-index: 10; background: rgba(15, 23, 42, 0.88); border: 1.5px solid #f59e0b; color: #f59e0b; font-weight: 900; cursor: pointer; backdrop-filter: blur(4px); box-shadow: 0 0 14px rgba(245, 158, 11, 0.3);">
-              🎥 1등 코인 자동 추적
+          <div style="position: relative; background: ${isLight ? '#ffffff' : '#090d16'}; border: 2.5px solid #f59e0b; border-radius: 20px; overflow: hidden; box-shadow: ${isLight ? '0 20px 50px rgba(0, 0, 0, 0.12)' : '0 20px 50px rgba(0, 0, 0, 0.8), 0 0 30px rgba(245, 158, 11, 0.25)'};">
+            <canvas id="coin-race-canvas" width="860" height="640" style="display: block; background: ${isLight ? 'radial-gradient(circle at center, #ffffff 0%, #f1f5f9 100%)' : 'radial-gradient(circle at center, #0f172a 0%, #020617 100%)'}; cursor: grab;"></canvas>
+            <button id="btn-reset-camera" class="btn btn-outline-sm" style="position: absolute; top: 12px; right: 12px; z-index: 10; background: ${isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(15, 23, 42, 0.88)'}; border: 1.5px solid #f59e0b; color: #d97706; font-weight: 900; cursor: pointer; backdrop-filter: blur(4px); box-shadow: 0 0 14px rgba(245, 158, 11, 0.25);">
+              🎥 ${winMode === 'last' ? '최후 생존 코인 추적' : '1등 코인 자동 추적'}
             </button>
-            <div style="position: absolute; bottom: 12px; left: 12px; z-index: 10; background: rgba(15, 23, 42, 0.85); padding: 6px 14px; border-radius: 10px; font-size: 0.85rem; color: #94a3b8; font-weight: 700; border: 1px solid rgba(255, 255, 255, 0.1); pointer-events: none;">
+            <div style="position: absolute; bottom: 12px; left: 12px; z-index: 10; background: ${isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(15, 23, 42, 0.85)'}; padding: 6px 14px; border-radius: 10px; font-size: 0.85rem; color: ${isLight ? '#475569' : '#94a3b8'}; font-weight: 700; border: 1px solid ${isLight ? '#cbd5e1' : 'rgba(255, 255, 255, 0.1)'}; pointer-events: none;">
               💡 마우스 드래그 / 휠 스크롤로 트랙 위치 자율 조작 가능
             </div>
           </div>
 
-          <div style="width: 300px; background: #0f172a; border: 1.5px solid rgba(245, 158, 11, 0.3); border-radius: 20px; padding: 20px; min-height: 640px; display: flex; flex-direction: column; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.6);">
-            <h3 style="font-size: 1.25rem; color: #fbbf24; margin: 0 0 12px 0; border-bottom: 2px solid rgba(245, 158, 11, 0.3); padding-bottom: 10px; text-align: center; font-weight: 900;">
-              🚩 실시간 코인 도착 현황
+          <div style="width: 300px; background: ${isLight ? '#ffffff' : '#0f172a'}; border: 1.5px solid ${isLight ? '#cbd5e1' : 'rgba(245, 158, 11, 0.3)'}; border-radius: 20px; padding: 20px; min-height: 640px; display: flex; flex-direction: column; box-shadow: ${isLight ? '0 10px 30px rgba(0, 0, 0, 0.06)' : '0 20px 45px rgba(0, 0, 0, 0.6)'};">
+            <h3 style="font-size: 1.25rem; color: ${isLight ? '#b45309' : '#fbbf24'}; margin: 0 0 12px 0; border-bottom: 2px solid ${isLight ? '#fde68a' : 'rgba(245, 158, 11, 0.3)'}; padding-bottom: 10px; text-align: center; font-weight: 900;">
+              ${winMode === 'last' ? '🛡️ 실시간 생존 현황' : '🚩 실시간 코인 도착 현황'}
             </h3>
             <div id="race-live-arrivals-list" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;">
               <div style="color: var(--text-muted); font-size: 0.95rem; text-align: center; margin-top: 20px; font-weight: 600;">
@@ -4230,20 +4291,53 @@
       }
     });
 
-    // 1. Plinko Peg Matrix (Zone 1: y=130..500)
+    // =========================================================
+    // 🏓 핀볼 장애물 대폭 확충 (빈틈없이 촘촘한 다단계 플린코 매트릭스)
+    // =========================================================
     const pegs = [];
-    for (let r = 0; r < 6; r++) {
-      const py = 130 + r * 70;
-      const isEven = r % 2 === 0;
-      const count = isEven ? 8 : 9;
-      const margin = isEven ? 90 : 60;
-      const spacing = (width - margin * 2) / (count - 1);
-      for (let i = 0; i < count; i++) {
-        pegs.push({ x: margin + i * spacing, y: py, r: 7 });
+
+    // Helper: 지정된 Y구간에 지그재그 페그 매트릭스 생성
+    function addPegMatrix(yStart, rows, rowGap, countEven, countOdd, marginEven, marginOdd) {
+      for (let r = 0; r < rows; r++) {
+        const py = yStart + r * rowGap;
+        const isEven = r % 2 === 0;
+        const count = isEven ? countEven : countOdd;
+        const margin = isEven ? marginEven : marginOdd;
+        const spacing = (width - margin * 2) / (count - 1);
+        for (let i = 0; i < count; i++) {
+          pegs.push({ x: margin + i * spacing, y: py, r: 7 });
+        }
       }
     }
 
-    // 2. Rotating Gears (8 gears placed away from island tips)
+    // 1. 최상단 플린코 (Zone 1: y=130..500)
+    addPegMatrix(130, 6, 70, 8, 9, 90, 60);
+
+    // 2. 상단 2차 플린코 (Zone 2: y=560..940, 직하강 완전 차단)
+    addPegMatrix(560, 6, 68, 9, 8, 70, 100);
+
+    // 3. 기어 사이 플린코 (Zone 3: y=1060..1380)
+    addPegMatrix(1080, 5, 65, 8, 9, 90, 60);
+
+    // 4. 1차 갈림길 하단 플린코 (Zone 4: y=1720..1980)
+    addPegMatrix(1720, 4, 70, 9, 8, 65, 95);
+
+    // 5. 2차 갈림길 상단 플린코 (Zone 5: y=2080..2380)
+    addPegMatrix(2080, 5, 65, 8, 9, 85, 60);
+
+    // 6. 2차 갈림길 하단 플린코 (Zone 6: y=2720..3050)
+    addPegMatrix(2720, 5, 68, 9, 8, 70, 100);
+
+    // 7. 3차 갈림길 상단 플린코 (Zone 7: y=3180..3420)
+    addPegMatrix(3180, 4, 65, 8, 9, 90, 60);
+
+    // 8. 3차 갈림길 하단 플린코 (Zone 8: y=3700..4150)
+    addPegMatrix(3700, 6, 75, 7, 8, 120, 80);
+
+    // 9. 4차 갈림길 하단 플린코 (Zone 9: y=4620..4980)
+    addPegMatrix(4620, 5, 72, 8, 9, 80, 55);
+
+    // Rotating Gears (8 gears)
     const gears = [
       { x: 240, y: 1000, r: 65, teeth: 10, omega: 0.04, angle: 0 },
       { x: 620, y: 1000, r: 70, teeth: 12, omega: -0.045, angle: 0 },
@@ -4255,39 +4349,32 @@
       { x: 560, y: 4200, r: 65, teeth: 10, omega: 0.045, angle: 0 }
     ];
 
-    // 3. Spring Bumpers (Adjusted position away from island tips + Center Flipper Bumper)
+    // Spring Bumpers (15개로 대폭 보강)
     const bumpers = [
       { x: 430, y: 380, r: 20, pulse: 0 },
+      { x: 430, y: 780, r: 22, pulse: 0 }, // 추가 중앙 범퍼
       { x: 220, y: 1420, r: 18, pulse: 0 },
       { x: 640, y: 1420, r: 18, pulse: 0 },
+      { x: 430, y: 1850, r: 22, pulse: 0 }, // 1차 갈림길 하단 중앙 범퍼
       { x: 220, y: 2420, r: 18, pulse: 0 },
       { x: 640, y: 2420, r: 18, pulse: 0 },
+      { x: 430, y: 2900, r: 22, pulse: 0 }, // 2차 갈림길 하단 중앙 범퍼
       { x: 220, y: 3420, r: 18, pulse: 0 },
       { x: 640, y: 3420, r: 18, pulse: 0 },
+      { x: 430, y: 3950, r: 22, pulse: 0 }, // 3차 갈림길 하단 중앙 범퍼
       { x: 220, y: 4420, r: 18, pulse: 0 },
       { x: 640, y: 4420, r: 18, pulse: 0 },
+      { x: 430, y: 4800, r: 22, pulse: 0 }, // 4차 갈림길 하단 중앙 범퍼
       { x: 430, y: 5060, r: 24, pulse: 0, isCore: true } // 💥 핑퐁 날개 중앙 코어 장애물!
     ];
 
-    // 4. Galimgil Split Islands (4 island wedges)
+    // Galimgil Split Islands (4 island wedges)
     const islands = [
       { yStart: 1450, yEnd: 1700, centerX: 430, label: '⚡ 1차 갈림길' },
       { yStart: 2450, yEnd: 2700, centerX: 430, label: '⚡ 2차 갈림길' },
       { yStart: 3450, yEnd: 3700, centerX: 430, label: '⚡ 3차 갈림길' },
       { yStart: 4350, yEnd: 4600, centerX: 430, label: '⚡ 4차 갈림길' }
     ];
-
-    // Additional pegs down lower
-    for (let r = 0; r < 6; r++) {
-      const py = 3700 + r * 75;
-      const isEven = r % 2 === 0;
-      const count = isEven ? 7 : 8;
-      const margin = isEven ? 120 : 80;
-      const spacing = (width - margin * 2) / (count - 1);
-      for (let i = 0; i < count; i++) {
-        pegs.push({ x: margin + i * spacing, y: py, r: 7 });
-      }
-    }
 
     // Speed Boosters
     const boosters = [
@@ -4298,139 +4385,167 @@
     let countdown = 3;
     let countdownTimer = setInterval(() => {
       countdown--;
-      AudioEngine.playCountdownTick(countdown);
       if (countdown <= 0) {
         clearInterval(countdownTimer);
         countdownTimer = null;
       }
     }, 1000);
 
-    const arrivedParticipants = [];
     const arrivedNicknames = new Set();
+    const arrivedParticipants = [];
     let raceFinishedSent = false;
 
     function updateArrivalsListDOM() {
       const listEl = document.getElementById('race-live-arrivals-list');
       if (!listEl) return;
-      if (arrivedParticipants.length === 0) {
-        listEl.innerHTML = `<div style="color: var(--text-muted); font-size: 0.95rem; text-align: center; margin-top: 20px;">낙하 레이스 진행 중...</div>`;
-        return;
-      }
-      listEl.innerHTML = arrivedParticipants.map((p, idx) => `
-        <div style="background: #1e293b; border-left: 4px solid ${idx === 0 ? '#f59e0b' : idx === 1 ? '#94a3b8' : idx === 2 ? '#b45309' : '#38bdf8'}; border-radius: 8px; padding: 8px 12px; display: flex; align-items: center; justify-content: space-between;">
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <span style="font-weight: 800; font-size: 1rem; color: #fbbf24;">${idx === 0 ? '🥇 1위' : idx === 1 ? '🥈 2위' : idx === 2 ? '🥉 3위' : (idx + 1) + '위'}</span>
-            ${renderAvatarBadgeHtml(p.avatar || '🐶', 30)}
-            <span style="font-size: 0.95rem; font-weight: bold; color: #fff;">${escapeHtml(p.nickname)}</span>
+      const isLastMode = winMode === 'last';
+      const totalCount = participants.length;
+      const remainingCount = totalCount - arrivedParticipants.length;
+
+      listEl.innerHTML = `
+        ${isLastMode ? `
+          <div style="background: ${isLight ? '#fef3c7' : 'rgba(245, 158, 11, 0.2)'}; border: 1px solid #f59e0b; border-radius: 10px; padding: 8px; font-size: 0.85rem; font-weight: bold; color: ${isLight ? '#92400e' : '#fef08a'}; text-align: center; margin-bottom: 8px;">
+            🛡️ 최후 생존자 모드 (가장 늦게 떨어지면 1등!)<br>
+            현재 생존: <strong>${remainingCount}명</strong>
           </div>
-        </div>
-      `).join('');
+        ` : ''}
+        ${arrivedParticipants.map((p, idx) => {
+          let rankLabel = '';
+          let badgeColor = '';
+          if (!isLastMode) {
+            rankLabel = (idx === 0 ? '🥇 1위' : idx === 1 ? '🥈 2위' : idx === 2 ? '🥉 3위' : `${idx + 1}위`);
+            badgeColor = (idx === 0 ? '#f59e0b' : idx === 1 ? '#94a3b8' : idx === 2 ? '#b45309' : '#38bdf8');
+          } else {
+            rankLabel = `도착 완료 (${idx + 1}번째)`;
+            badgeColor = '#ef4444';
+          }
+          return `
+            <div style="display: flex; align-items: center; justify-content: space-between; background: ${isLight ? '#f8fafc' : '#1e293b'}; border: 1px solid ${isLight ? '#e2e8f0' : 'rgba(255,255,255,0.1)'}; border-radius: 12px; padding: 8px 12px; box-shadow: ${isLight ? '0 2px 6px rgba(0,0,0,0.03)' : 'none'};">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                ${renderAvatarBadgeHtml(p.avatar || '🐶', 30)}
+                <span style="font-weight: bold; color: ${isLight ? '#0f172a' : '#ffffff'}; font-size: 0.95rem;">${escapeHtml(p.nickname)}</span>
+              </div>
+              <span style="font-size: 0.85rem; font-weight: 900; color: ${badgeColor};">${rankLabel}</span>
+            </div>
+          `;
+        }).join('')}
+      `;
     }
 
-    function getTrackBoundsAtY(y) {
-      let left = 50;
-      let right = width - 50;
-
-      if (y >= 700 && y <= 950) {
-        const pinch = Math.sin((y - 700) / 250 * Math.PI) * 170;
-        left = 50 + pinch; right = width - 50 - pinch;
-      } else if (y >= 1500 && y <= 1800) {
-        const shift = -Math.sin((y - 1500) / 300 * Math.PI) * 190;
-        left = 50 + shift; right = width - 50 + shift;
-      } else if (y >= 2500 && y <= 2800) {
-        const shift = Math.sin((y - 2500) / 300 * Math.PI) * 190;
-        left = 50 + shift; right = width - 50 + shift;
-      } else if (y >= 3600 && y <= 3850) {
-        const pinch = Math.sin((y - 3600) / 250 * Math.PI) * 175;
-        left = 50 + pinch; right = width - 50 - pinch;
-      } else if (y >= 4600 && y <= 4850) {
-        const shift = -Math.sin((y - 4600) / 250 * Math.PI) * 180;
-        left = 50 + shift; right = width - 50 + shift;
-      } else if (y >= 4950 && y <= 5080) {
-        left = 280; right = 580;
-      }
-
-      return { left, right };
-    }
+    let flipperAngle = 0;
+    let flipperSpeed = 0.05;
 
     function loop() {
+      flipperAngle += flipperSpeed;
+      if (flipperAngle > 0.45 || flipperAngle < -0.45) flipperSpeed = -flipperSpeed;
+
+      bumpers.forEach(b => {
+        if (b.pulse > 0) b.pulse = Math.max(0, b.pulse - 0.05);
+      });
+
       if (!isManualCamera) {
-        let maxCoinY = 0;
-        coins.forEach(c => {
-          if (!c.arrived && c.y > maxCoinY) maxCoinY = c.y;
-        });
-        if (maxCoinY > 0) {
-          const targetCamY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, maxCoinY - 220));
-          cameraY += (targetCamY - cameraY) * 0.12;
+        let targetCamY = 0;
+        if (winMode === 'last') {
+          // 최후 생존자 모드: 아직 도착하지 않은 코인 중 가장 위쪽(y가 작은) 또는 중앙 코인 추적
+          const activeCoins = coins.filter(c => !c.arrived);
+          if (activeCoins.length > 0) {
+            const minY = Math.min(...activeCoins.map(c => c.y));
+            targetCamY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, minY - 180));
+          } else {
+            targetCamY = finishY - height + 100;
+          }
+        } else {
+          // 선착순 모드: 가장 앞서가는 코인 추적
+          let maxCoinY = 0;
+          coins.forEach(c => {
+            if (c.y > maxCoinY && !c.arrived) maxCoinY = c.y;
+          });
+          targetCamY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, maxCoinY - 220));
         }
+        cameraY += (targetCamY - cameraY) * 0.08;
       }
 
       ctx.clearRect(0, 0, width, height);
 
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
+      // Background Grid / Tracks
+      ctx.save();
+      ctx.strokeStyle = isLight ? 'rgba(0, 0, 0, 0.04)' : 'rgba(255, 255, 255, 0.03)';
       ctx.lineWidth = 1;
-      const startGridY = Math.floor(cameraY / 40) * 40;
-      for (let y = startGridY; y < cameraY + height; y += 40) {
+      for (let x = 0; x <= width; x += 50) {
         ctx.beginPath();
-        ctx.moveTo(0, y - cameraY);
-        ctx.lineTo(width, y - cameraY);
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
         ctx.stroke();
       }
 
-      ctx.fillStyle = '#1e293b';
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 3;
-
+      // Walls
+      ctx.strokeStyle = isLight ? '#cbd5e1' : '#334155';
+      ctx.lineWidth = 12;
       ctx.beginPath();
       ctx.moveTo(0, 0 - cameraY);
-      for (let y = 0; y <= VIRTUAL_HEIGHT; y += 50) {
-        const b = getTrackBoundsAtY(y);
-        ctx.lineTo(b.left, y - cameraY);
-      }
       ctx.lineTo(0, VIRTUAL_HEIGHT - cameraY);
-      ctx.fill(); ctx.stroke();
+      ctx.stroke();
 
       ctx.beginPath();
       ctx.moveTo(width, 0 - cameraY);
-      for (let y = 0; y <= VIRTUAL_HEIGHT; y += 50) {
-        const b = getTrackBoundsAtY(y);
-        ctx.lineTo(b.right, y - cameraY);
-      }
       ctx.lineTo(width, VIRTUAL_HEIGHT - cameraY);
-      ctx.fill(); ctx.stroke();
+      ctx.stroke();
 
-      // Render 4 Galimgil Islands
-      islands.forEach(isl => {
-        const topY = isl.yStart;
-        const midY = (isl.yStart + isl.yEnd) / 2;
-        const botY = isl.yEnd;
-        if (botY - cameraY > 0 && topY - cameraY < height) {
-          ctx.fillStyle = '#0f172a';
-          ctx.strokeStyle = '#ec4899';
-          ctx.lineWidth = 3;
+      // Slalom Funnel Deflectors
+      const funnels = [
+        { y: 800, leftW: 240, rightW: 240 },
+        { y: 1900, leftW: 220, rightW: 220 },
+        { y: 2900, leftW: 250, rightW: 250 },
+        { y: 4000, leftW: 240, rightW: 240 }
+      ];
+      funnels.forEach(fn => {
+        if (fn.y - cameraY > -100 && fn.y - cameraY < height + 100) {
+          ctx.strokeStyle = isLight ? '#0284c7' : '#38bdf8';
+          ctx.lineWidth = 6;
           ctx.beginPath();
-          ctx.moveTo(isl.centerX, topY - cameraY);
-          ctx.lineTo(isl.centerX + 90, midY - cameraY);
-          ctx.lineTo(isl.centerX, botY - cameraY);
-          ctx.lineTo(isl.centerX - 90, midY - cameraY);
-          ctx.closePath();
-          ctx.fill(); ctx.stroke();
+          ctx.moveTo(0, fn.y - cameraY);
+          ctx.lineTo(fn.leftW, fn.y + 120 - cameraY);
+          ctx.stroke();
 
-          ctx.fillStyle = '#ec4899';
-          ctx.font = 'bold 15px Cafe24Surround, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText(isl.label, isl.centerX, midY - cameraY + 4);
+          ctx.beginPath();
+          ctx.moveTo(width, fn.y - cameraY);
+          ctx.lineTo(width - fn.rightW, fn.y + 120 - cameraY);
+          ctx.stroke();
         }
       });
 
-      // Render Pingpong Flippers near Finish Line
-      const flipperY = 5120;
-      const flipperAngle = Math.sin(Date.now() * 0.005) * 0.45;
+      // Galimgil Split Islands
+      islands.forEach(isl => {
+        const yTop = isl.yStart - cameraY;
+        const yBot = isl.yEnd - cameraY;
+        if (yBot > 0 && yTop < height) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(isl.centerX, yTop);
+          ctx.lineTo(isl.centerX - 130, yBot);
+          ctx.lineTo(isl.centerX + 130, yBot);
+          ctx.closePath();
 
-      if (flipperY - 40 - cameraY < height && flipperY + 40 - cameraY > 0) {
+          ctx.fillStyle = isLight ? '#e0e7ff' : '#1e1b4b';
+          ctx.fill();
+          ctx.strokeStyle = isLight ? '#6366f1' : '#818cf8';
+          ctx.lineWidth = 4;
+          ctx.stroke();
+
+          ctx.fillStyle = isLight ? '#4338ca' : '#c7d2fe';
+          ctx.font = 'bold 16px Cafe24Surround, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(isl.label, isl.centerX, yTop + 140);
+          ctx.restore();
+        }
+      });
+
+      // Flipper Paddles (y=5060)
+      const flipperY = 5060;
+      if (flipperY - cameraY > -100 && flipperY - cameraY < height + 100) {
         ctx.save();
-        ctx.lineWidth = 10;
         ctx.strokeStyle = '#f43f5e';
+        ctx.lineWidth = 14;
         ctx.lineCap = 'round';
 
         // Left Flipper
@@ -4453,12 +4568,12 @@
         ctx.font = 'bold 14px Cafe24Surround, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText('🏓 핑퐁 리바운드 날개 🏓', width / 2, flipperY - cameraY - 15);
-
         ctx.restore();
       }
 
+      // Finish Line
       if (finishY - cameraY < height && finishY + 60 - cameraY > 0) {
-        ctx.fillStyle = 'rgba(234, 88, 12, 0.12)';
+        ctx.fillStyle = isLight ? 'rgba(234, 88, 12, 0.08)' : 'rgba(234, 88, 12, 0.12)';
         ctx.fillRect(50, finishY - cameraY, width - 100, 50);
         ctx.strokeStyle = '#ea580c';
         ctx.lineWidth = 4;
@@ -4468,9 +4583,10 @@
         ctx.fillStyle = '#c2410c';
         ctx.font = '900 18px Cafe24Surround, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('🏁 FINISH LINE (코인 낙하 결승선) 🏁', width / 2, finishY - cameraY + 32);
+        ctx.fillText(winMode === 'last' ? '🏁 FINISH LINE (도착선 - 최후 생존자 결승점) 🏁' : '🏁 FINISH LINE (코인 낙하 결승선) 🏁', width / 2, finishY - cameraY + 32);
       }
 
+      // Gears
       gears.forEach(g => {
         g.angle += g.omega;
         if (g.y + g.r - cameraY > 0 && g.y - g.r - cameraY < height) {
@@ -4478,7 +4594,7 @@
           ctx.translate(g.x, g.y - cameraY);
           ctx.rotate(g.angle);
 
-          ctx.fillStyle = '#a855f7';
+          ctx.fillStyle = isLight ? '#c084fc' : '#a855f7';
           for (let i = 0; i < g.teeth; i++) {
             const rot = (i / g.teeth) * Math.PI * 2;
             ctx.save();
@@ -4489,7 +4605,7 @@
 
           ctx.beginPath();
           ctx.arc(0, 0, g.r, 0, Math.PI * 2);
-          ctx.fillStyle = '#6b21a8';
+          ctx.fillStyle = isLight ? '#9333ea' : '#6b21a8';
           ctx.fill();
           ctx.strokeStyle = '#e9d5ff';
           ctx.lineWidth = 3;
@@ -4503,13 +4619,16 @@
         }
       });
 
+      // Pegs
       pegs.forEach(p => {
         if (p.y + p.r - cameraY > 0 && p.y - p.r - cameraY < height) {
           ctx.beginPath();
           ctx.arc(p.x, p.y - cameraY, p.r, 0, Math.PI * 2);
-          ctx.fillStyle = '#38bdf8';
-          ctx.shadowColor = '#38bdf8';
-          ctx.shadowBlur = 8;
+          ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8';
+          if (!isLight) {
+            ctx.shadowColor = '#38bdf8';
+            ctx.shadowBlur = 8;
+          }
           ctx.fill();
           ctx.shadowBlur = 0;
           ctx.strokeStyle = '#ffffff';
@@ -4518,110 +4637,52 @@
         }
       });
 
+      // Bumpers
       bumpers.forEach(b => {
-        if (b.pulse > 0) b.pulse -= 0.05;
         if (b.y + b.r - cameraY > 0 && b.y - b.r - cameraY < height) {
-          const rCurr = b.r + Math.max(0, b.pulse) * 8;
           ctx.beginPath();
-          ctx.arc(b.x, b.y - cameraY, rCurr, 0, Math.PI * 2);
-          ctx.fillStyle = b.isCore ? '#f43f5e' : '#ec4899';
-          ctx.shadowColor = b.isCore ? '#f43f5e' : '#ec4899';
-          ctx.shadowBlur = 14;
+          const r = b.r * (1 + b.pulse * 0.35);
+          ctx.arc(b.x, b.y - cameraY, r, 0, Math.PI * 2);
+          ctx.fillStyle = b.isCore ? '#f43f5e' : (b.pulse > 0 ? '#fbbf24' : (isLight ? '#f59e0b' : '#d97706'));
           ctx.fill();
-          ctx.shadowBlur = 0;
-          ctx.strokeStyle = '#fff';
-          ctx.lineWidth = b.isCore ? 3 : 2;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 3;
           ctx.stroke();
-
-          ctx.fillStyle = '#fff';
-          ctx.font = 'bold 12px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(b.isCore ? '🏓' : '💥', b.x, b.y - cameraY);
         }
       });
 
+      // Boosters
       boosters.forEach(bst => {
-        if (bst.y + bst.h - cameraY > 0 && bst.y - cameraY < height) {
-          ctx.fillStyle = 'rgba(16, 185, 129, 0.3)';
-          ctx.strokeStyle = '#10b981';
-          ctx.lineWidth = 2;
+        if (bst.y - cameraY > 0 && bst.y - cameraY < height) {
+          ctx.fillStyle = 'rgba(16, 185, 129, 0.4)';
           ctx.fillRect(bst.x, bst.y - cameraY, bst.w, bst.h);
-          ctx.strokeRect(bst.x, bst.y - cameraY, bst.w, bst.h);
           ctx.fillStyle = '#10b981';
-          ctx.font = 'bold 14px sans-serif';
+          ctx.font = 'bold 16px sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText('⏩ SPEED BOOST ⏩', bst.x + bst.w / 2, bst.y - cameraY + 25);
+          ctx.fillText('⚡ SPEED ⚡', bst.x + bst.w / 2, bst.y - cameraY + 26);
         }
       });
 
+      // Update and Draw Coins
       if (countdown <= 0) {
         coins.forEach(c => {
           if (c.arrived) return;
 
-          c.vy += 0.22;
-          c.vx *= 0.99;
-          c.vy = Math.min(c.vy, 6.5);
-          c.vx = Math.max(-5.0, Math.min(5.0, c.vx));
-
+          c.vy += 0.16; // Gravity
+          c.vx *= 0.99; // Drag
           c.x += c.vx;
           c.y += c.vy;
 
-          const bounds = getTrackBoundsAtY(c.y);
-          if (c.x < bounds.left + c.radius) {
-            c.x = bounds.left + c.radius;
-            c.vx = Math.abs(c.vx) * 0.7 + 0.5;
-          }
-          if (c.x > bounds.right - c.radius) {
-            c.x = bounds.right - c.radius;
-            c.vx = -Math.abs(c.vx) * 0.7 - 0.5;
-          }
-
-          // Galimgil Islands Collision
-          islands.forEach(isl => {
-            if (c.y >= isl.yStart && c.y <= isl.yEnd) {
-              if (c.x > isl.centerX - 90 && c.x < isl.centerX + 90) {
-                if (c.x < isl.centerX) {
-                  c.x = isl.centerX - 90 - c.radius;
-                  c.vx = -Math.abs(c.vx) * 0.8 - 1.2;
-                } else {
-                  c.x = isl.centerX + 90 + c.radius;
-                  c.vx = Math.abs(c.vx) * 0.8 + 1.2;
-                }
-                AudioEngine.playTick();
-              }
-            }
-          });
-
-          // Flipper Paddles Bounce Collision
-          if (c.y >= 5080 && c.y <= 5160) {
-            const leftX2 = 130 + Math.cos(flipperAngle) * 140;
-            const rightX2 = 730 - Math.cos(-flipperAngle) * 140;
-            if ((c.x >= 120 && c.x <= leftX2 + 20) || (c.x <= 740 && c.x >= rightX2 - 20)) {
-              c.vy = -Math.abs(c.vy) * 1.6 - 4.5;
-              c.vx += (Math.random() - 0.5) * 6.0;
-              AudioEngine.playCorrect();
-            }
+          // Wall collision
+          if (c.x - c.radius < 10) {
+            c.x = 10 + c.radius;
+            c.vx = -c.vx * 0.75 + 0.5;
+          } else if (c.x + c.radius > width - 10) {
+            c.x = width - 10 - c.radius;
+            c.vx = -c.vx * 0.75 - 0.5;
           }
 
-          gears.forEach(g => {
-            const dx = c.x - g.x;
-            const dy = c.y - g.y;
-            const dist = Math.hypot(dx, dy);
-            const minDist = c.radius + g.r;
-            if (dist < minDist && dist > 0) {
-              const nx = dx / dist;
-              const ny = dy / dist;
-              c.x = g.x + nx * minDist;
-              c.y = g.y + ny * minDist;
-              const tangVx = -ny * (g.omega * g.r * 1.5);
-              const tangVy = nx * (g.omega * g.r * 1.5);
-              c.vx = c.vx * -0.5 + tangVx + nx * 2.5;
-              c.vy = c.vy * -0.5 + tangVy + ny * 2.5;
-              AudioEngine.playTick();
-            }
-          });
-
+          // Pegs collision
           pegs.forEach(p => {
             const dx = c.x - p.x;
             const dy = c.y - p.y;
@@ -4640,6 +4701,7 @@
             }
           });
 
+          // Bumpers collision
           bumpers.forEach(b => {
             const dx = c.x - b.x;
             const dy = c.y - b.y;
@@ -4659,12 +4721,20 @@
             }
           });
 
+          // Boosters
           boosters.forEach(bst => {
             if (c.x >= bst.x && c.x <= bst.x + bst.w && c.y >= bst.y && c.y <= bst.y + bst.h) {
               c.vy += bst.vy;
             }
           });
 
+          // Anti-sticking: 코인이 장애물 위에 끼어서 정체되는 현상 방지
+          if (Math.hypot(c.vx, c.vy) < 0.6) {
+            c.vy += 0.8;
+            c.vx += (Math.random() - 0.5) * 1.5;
+          }
+
+          // Finish Line collision
           if (c.y >= finishY && !c.arrived) {
             c.arrived = true;
             if (!arrivedNicknames.has(c.nickname)) {
@@ -4680,6 +4750,7 @@
           }
         });
 
+        // Coin vs Coin collision
         for (let i = 0; i < coins.length; i++) {
           for (let j = i + 1; j < coins.length; j++) {
             const c1 = coins[i];
@@ -4710,67 +4781,99 @@
           }
         }
 
-        // Manual Finish Button Overlay (No auto transition)
+        // All finished overlay
         if (arrivedParticipants.length === participants.length && !raceFinishedSent) {
           raceFinishedSent = true;
           const canvasBox = canvas.parentElement;
           if (canvasBox && !document.getElementById('race-finish-announcement-overlay')) {
             const overlay = document.createElement('div');
             overlay.id = 'race-finish-announcement-overlay';
-            overlay.style.cssText = 'position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 100; background: rgba(15, 23, 42, 0.95); border: 3px solid #fbbf24; border-radius: 20px; padding: 24px 32px; text-align: center; box-shadow: 0 0 40px rgba(251, 191, 36, 0.85); width: 85%; max-width: 480px; backdrop-filter: blur(8px);';
+            overlay.style.cssText = `position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 100; background: ${isLight ? 'rgba(255, 255, 255, 0.96)' : 'rgba(15, 23, 42, 0.95)'}; border: 3px solid #fbbf24; border-radius: 20px; padding: 24px 32px; text-align: center; box-shadow: 0 0 40px rgba(251, 191, 36, 0.85); width: 85%; max-width: 480px; backdrop-filter: blur(8px);`;
+            
+            let champ = arrivedParticipants[0];
+            if (winMode === 'last') {
+              champ = arrivedParticipants[arrivedParticipants.length - 1];
+            }
+
             overlay.innerHTML = `
-              <div style="font-size: 3rem; margin-bottom: 6px;">🏁</div>
-              <h2 style="font-size: 1.6rem; color: #fbbf24; font-weight: 900; margin-bottom: 10px;">전원 결승선 도착 완료!</h2>
-              <p style="color: #cbd5e1; font-size: 1rem; margin-bottom: 20px; line-height: 1.5;">모든 코인이 경주를 마쳤습니다.<br>버튼을 누르면 최종 순위를 공개합니다!</p>
-              <button id="btn-trigger-race-results-now" class="btn btn-primary" style="font-size: 1.25rem; padding: 14px 28px; background: linear-gradient(135deg, #f59e0b, #ec4899); border: none; font-weight: 900; box-shadow: 0 4px 18px rgba(245, 158, 11, 0.6); cursor: pointer; width: 100%;">
-                🏆 최종 순위 발표 & 명예의 전당 보기
+              <div style="font-size: 2.5rem; margin-bottom: 8px;">${winMode === 'last' ? '🛡️' : '👑'}</div>
+              <h3 style="font-size: 1.6rem; color: #fbbf24; font-weight: 900; margin: 0 0 8px 0;">${winMode === 'last' ? '최후의 생존자 결정!' : '모든 코인 도착 완료!'}</h3>
+              <p style="color: ${isLight ? '#475569' : '#e2e8f0'}; font-size: 1.05rem; margin-bottom: 18px; line-height: 1.5;">
+                ${winMode === 'last' ? '끝까지 살아남아 가장 늦게 도착한 최후의 1등:' : '가장 먼저 결승선을 통과한 선착순 1등:'}<br>
+                <strong style="color: #f59e0b; font-size: 1.35rem;">${champ?.avatar || ''} ${escapeHtml(champ?.nickname || '')}</strong>
+              </p>
+              <button id="btn-overlay-goto-result" class="btn btn-primary" style="font-size: 1.15rem; padding: 12px 28px; background: linear-gradient(135deg, #10b981, #059669); border: none; font-weight: 900; box-shadow: 0 4px 15px rgba(16, 185, 129, 0.4); cursor: pointer;">
+                🏆 최종 명예의 전당 보기
               </button>
             `;
             canvasBox.appendChild(overlay);
 
-            document.getElementById('btn-trigger-race-results-now')?.addEventListener('click', async () => {
-              if (coinRaceAnimId) cancelAnimationFrame(coinRaceAnimId);
-              await updateRoomMeta(roomId, { status: 'COIN_RACE_RESULT', coinRaceResults: arrivedParticipants });
+            document.getElementById('btn-overlay-goto-result')?.addEventListener('click', async () => {
+              let finalResults = arrivedParticipants.slice();
+              if (winMode === 'last') {
+                finalResults = arrivedParticipants.slice().reverse().map((p, idx) => ({
+                  nickname: p.nickname,
+                  avatar: p.avatar,
+                  rank: idx + 1
+                }));
+              } else {
+                finalResults = arrivedParticipants.map((p, idx) => ({
+                  nickname: p.nickname,
+                  avatar: p.avatar,
+                  rank: idx + 1
+                }));
+              }
+              await updateRoomMeta(roomId, { status: 'COIN_RACE_RESULT', coinRaceResults: finalResults });
             });
           }
         }
       }
 
+      // Draw Coins
       coins.forEach(c => {
-        if (c.y + c.radius - cameraY > 0 && c.y - c.radius - cameraY < height) {
+        if (c.y - cameraY > -50 && c.y - cameraY < height + 50) {
           ctx.save();
           ctx.beginPath();
           ctx.arc(c.x, c.y - cameraY, c.radius, 0, Math.PI * 2);
           ctx.fillStyle = c.color;
-          ctx.shadowColor = c.color;
-          ctx.shadowBlur = 6;
           ctx.fill();
-          ctx.shadowBlur = 0;
           ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 2.5;
           ctx.stroke();
 
-          ctx.fillStyle = '#ffffff';
-          ctx.font = '17px sans-serif';
+          // 3D Highlight Shine
+          ctx.beginPath();
+          ctx.arc(c.x - c.radius * 0.35, c.y - cameraY - c.radius * 0.35, c.radius * 0.3, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+          ctx.fill();
+
+          // Nickname / Avatar
+          ctx.font = 'bold 15px sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(c.avatar, c.x, c.y - cameraY);
 
-          ctx.fillStyle = '#ffffff';
-          ctx.font = 'bold 10px Cafe24Surround, sans-serif';
-          ctx.fillText(c.nickname.slice(0, 4), c.x, c.y - cameraY - c.radius - 3);
+          ctx.font = '900 11px Cafe24Surround, sans-serif';
+          ctx.fillStyle = isLight ? '#0f172a' : '#ffffff';
+          ctx.fillText(c.nickname.slice(0, 4), c.x, c.y - cameraY + c.radius + 12);
           ctx.restore();
         }
       });
 
+      // Countdown overlay
       if (countdown > 0) {
-        ctx.fillStyle = 'rgba(9, 13, 22, 0.65)';
+        ctx.save();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
         ctx.fillRect(0, 0, width, height);
         ctx.fillStyle = '#fbbf24';
-        ctx.font = '900 90px Cafe24Surround, sans-serif';
+        ctx.font = '900 110px Cafe24Surround, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(countdown > 0 ? countdown : 'GO!', width / 2, height / 2);
+        ctx.fillText(countdown, width / 2, height / 2);
+        ctx.font = 'bold 24px Cafe24Surround, sans-serif';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(winMode === 'last' ? '🛡️ 최후 생존자 모드! 출발 준비!' : '출발 준비!', width / 2, height / 2 + 80);
+        ctx.restore();
       }
 
       coinRaceAnimId = requestAnimationFrame(loop);
@@ -4779,7 +4882,6 @@
     loop();
 
     document.getElementById('btn-force-finish-coin-race')?.addEventListener('click', async () => {
-      if (coinRaceAnimId) cancelAnimationFrame(coinRaceAnimId);
       participants.forEach(p => {
         if (!arrivedNicknames.has(p.nickname)) {
           arrivedNicknames.add(p.nickname);
@@ -4790,7 +4892,21 @@
           });
         }
       });
-      await updateRoomMeta(roomId, { status: 'COIN_RACE_RESULT', coinRaceResults: arrivedParticipants });
+      let finalResults = arrivedParticipants.slice();
+      if (winMode === 'last') {
+        finalResults = arrivedParticipants.slice().reverse().map((p, idx) => ({
+          nickname: p.nickname,
+          avatar: p.avatar,
+          rank: idx + 1
+        }));
+      } else {
+        finalResults = arrivedParticipants.map((p, idx) => ({
+          nickname: p.nickname,
+          avatar: p.avatar,
+          rank: idx + 1
+        }));
+      }
+      await updateRoomMeta(roomId, { status: 'COIN_RACE_RESULT', coinRaceResults: finalResults });
     });
   }
 
@@ -4809,39 +4925,41 @@
       coinRaceAnimId = null;
     }
 
+    const isLight = roomData.meta?.raceTheme === 'light';
+    const winMode = roomData.meta?.raceWinMode || 'first';
     const participants = Object.values(roomData.participants || {});
     participants.sort((a, b) => (b.score || 0) - (a.score || 0));
 
     container.innerHTML = `
       <div class="quiz-display-container" style="padding: 16px; text-align: center; max-width: 1220px; margin: 0 auto;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
-          <h2 style="font-size: 1.6rem; color: #38bdf8; font-weight: 900; margin: 0; display: flex; align-items: center; gap: 8px;">
-            🔮 선착순 구슬 롤러코스터 레이스
+          <h2 style="font-size: 1.6rem; color: #0284c7; font-weight: 900; margin: 0; display: flex; align-items: center; gap: 8px;">
+            🔮 선착순 구슬 롤러코스터 레이스 ${winMode === 'last' ? '<span style="font-size: 0.95rem; color: #10b981; background: rgba(16, 185, 129, 0.15); padding: 3px 10px; border-radius: 8px; border: 1px solid #10b981;">🛡️ 꼴찌가 1등 (최후 생존자)</span>' : ''}
           </h2>
           <div style="display: flex; gap: 10px; align-items: center;">
             ${renderBgmVolumeControlHtml('marble-run')}
-            <button id="btn-force-finish-marble-race" class="btn btn-primary" style="background: linear-gradient(135deg, #10b981, #059669); border: none; font-weight: bold;">
+            <button id="btn-force-finish-marble-race" class="btn btn-primary" style="background: linear-gradient(135deg, #0284c7, #2563eb); border: none; font-weight: bold; cursor: pointer;">
               🏆 레이스 결과 발표
             </button>
           </div>
         </div>
 
         <div style="display: flex; gap: 16px; justify-content: center; align-items: flex-start; flex-wrap: wrap;">
-          <div style="position: relative; background: #090d16; border: 2.5px solid #38bdf8; border-radius: 20px; overflow: hidden; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8), 0 0 30px rgba(56, 189, 248, 0.25);">
-            <canvas id="coin-race-canvas" width="860" height="640" style="display: block; background: radial-gradient(circle at center, #0f172a 0%, #020617 100%); cursor: grab;"></canvas>
-            <button id="btn-reset-camera" class="btn btn-outline-sm" style="position: absolute; top: 12px; right: 12px; z-index: 10; background: rgba(15, 23, 42, 0.88); border: 1.5px solid #38bdf8; color: #38bdf8; font-weight: 900; cursor: pointer; backdrop-filter: blur(4px); box-shadow: 0 0 14px rgba(56, 189, 248, 0.3);">
-              🎥 1등 구슬 자동 추적
+          <div style="position: relative; background: ${isLight ? '#ffffff' : '#080d1a'}; border: 2.5px solid #0284c7; border-radius: 20px; overflow: hidden; box-shadow: ${isLight ? '0 20px 50px rgba(0, 0, 0, 0.12)' : '0 20px 50px rgba(0, 0, 0, 0.8), 0 0 30px rgba(2, 132, 199, 0.25)'};">
+            <canvas id="marble-race-canvas" width="860" height="640" style="display: block; background: ${isLight ? 'radial-gradient(circle at center, #ffffff 0%, #f0fdf4 100%)' : 'radial-gradient(circle at center, #0f172a 0%, #030712 100%)'}; cursor: grab;"></canvas>
+            <button id="btn-reset-camera-marble" class="btn btn-outline-sm" style="position: absolute; top: 12px; right: 12px; z-index: 10; background: ${isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(15, 23, 42, 0.88)'}; border: 1.5px solid #0284c7; color: #0284c7; font-weight: 900; cursor: pointer; backdrop-filter: blur(4px); box-shadow: 0 0 14px rgba(2, 132, 199, 0.25);">
+              🎥 ${winMode === 'last' ? '최후 생존 구슬 추적' : '1등 구슬 자동 추적'}
             </button>
-            <div style="position: absolute; bottom: 12px; left: 12px; z-index: 10; background: rgba(15, 23, 42, 0.85); padding: 6px 14px; border-radius: 10px; font-size: 0.85rem; color: #94a3b8; font-weight: 700; border: 1px solid rgba(255, 255, 255, 0.1); pointer-events: none;">
+            <div style="position: absolute; bottom: 12px; left: 12px; z-index: 10; background: ${isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(15, 23, 42, 0.85)'}; padding: 6px 14px; border-radius: 10px; font-size: 0.85rem; color: ${isLight ? '#475569' : '#94a3b8'}; font-weight: 700; border: 1px solid ${isLight ? '#cbd5e1' : 'rgba(255, 255, 255, 0.1)'}; pointer-events: none;">
               💡 마우스 드래그 / 휠 스크롤로 트랙 위치 자율 조작 가능
             </div>
           </div>
 
-          <div style="width: 300px; background: #0f172a; border: 1.5px solid rgba(56, 189, 248, 0.3); border-radius: 20px; padding: 20px; min-height: 640px; display: flex; flex-direction: column; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.6);">
-            <h3 style="font-size: 1.25rem; color: #38bdf8; margin: 0 0 12px 0; border-bottom: 2px solid rgba(56, 189, 248, 0.3); padding-bottom: 10px; text-align: center; font-weight: 900;">
-              🚩 실시간 구슬 도착 현황
+          <div style="width: 300px; background: ${isLight ? '#ffffff' : '#0f172a'}; border: 1.5px solid ${isLight ? '#cbd5e1' : 'rgba(2, 132, 199, 0.3)'}; border-radius: 20px; padding: 20px; min-height: 640px; display: flex; flex-direction: column; box-shadow: ${isLight ? '0 10px 30px rgba(0, 0, 0, 0.06)' : '0 20px 45px rgba(0, 0, 0, 0.6)'};">
+            <h3 style="font-size: 1.25rem; color: ${isLight ? '#0284c7' : '#38bdf8'}; margin: 0 0 12px 0; border-bottom: 2px solid ${isLight ? '#bae6fd' : 'rgba(2, 132, 199, 0.3)'}; padding-bottom: 10px; text-align: center; font-weight: 900;">
+              ${winMode === 'last' ? '🛡️ 실시간 생존 현황' : '🏁 실시간 구슬 도착 현황'}
             </h3>
-            <div id="race-live-arrivals-list" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;">
+            <div id="marble-live-arrivals-list" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;">
               <div style="color: var(--text-muted); font-size: 0.95rem; text-align: center; margin-top: 20px; font-weight: 600;">
                 3-2-1 출발 준비 중...
               </div>
@@ -4853,14 +4971,14 @@
 
     bindBgmVolumeControlEvents(container);
 
-    const canvas = document.getElementById('coin-race-canvas');
+    const canvas = document.getElementById('marble-race-canvas');
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
 
     const width = canvas.width;
     const height = canvas.height;
     const VIRTUAL_HEIGHT = 5500;
-    const finishY = 5250;
+    const finishY = 5200;
 
     let cameraY = 0;
     let isManualCamera = false;
@@ -4894,33 +5012,36 @@
       cameraY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, cameraY + e.deltaY * 0.8));
     }, { passive: false });
 
-    document.getElementById('btn-reset-camera')?.addEventListener('click', () => {
+    document.getElementById('btn-reset-camera-marble')?.addEventListener('click', () => {
       isManualCamera = false;
     });
 
-    const PALETTE = ['#38bdf8', '#ec4899', '#f59e0b', '#10b981', '#a855f7', '#ef4444', '#84cc16', '#06b6d4', '#f97316', '#e11d48'];
+    const PALETTE = ['#0284c7', '#ec4899', '#f59e0b', '#10b981', '#8b5cf6', '#ef4444', '#14b8a6', '#f97316', '#6366f1', '#e11d48'];
 
     const marbles = [];
     participants.forEach((p, rankIdx) => {
-      const coinCount = getCoinAllocationForParticipant(p, rankIdx, participants.length);
+      const marbleCount = getCoinAllocationForParticipant(p, rankIdx, participants.length);
       const color = PALETTE[rankIdx % PALETTE.length];
-      for (let c = 0; c < coinCount; c++) {
+      for (let c = 0; c < marbleCount; c++) {
         marbles.push({
           id: p.nickname + '_' + c,
           nickname: p.nickname,
           avatar: p.avatar || '🐶',
           color: color,
-          x: 100 + Math.random() * 200,
-          y: 80 + Math.random() * 20,
-          vx: 1.5 + Math.random() * 1.5,
-          vy: 0.5,
-          radius: 20,
-          arrived: false
+          x: 100 + Math.random() * 80,
+          y: 70 + Math.random() * 40,
+          vx: 1.5 + Math.random() * 1.0,
+          vy: 0.5 + Math.random() * 0.5,
+          radius: 18,
+          arrived: false,
+          currentRailIndex: 0,
+          reverseCooldown: 0,
+          stuckFrames: 0
         });
       }
     });
 
-    // Generate 16 Continuous Serpentine Racing Road Tiers & U-Turn Elbows
+    // 16 Continuous Serpentine Racing Road Tiers & U-Turn Elbows
     const roadStraights = [];
     const uTurnElbows = [];
     const reverseSprings = [];
@@ -4928,7 +5049,8 @@
     const swirlFunnels = [];
     const propellers = [];
     const railNum = 17;
-    const ROAD_WIDTH = 110;
+    // 도로 폭 125px로 대폭 확장하여 구슬들이 시원하게 질주 가능
+    const ROAD_WIDTH = 125;
 
     for (let i = 0; i < railNum; i++) {
       const yStart = 160 + i * 320;
@@ -4970,20 +5092,19 @@
         }
       }
 
-      // Reverse Springs ON ROAD (한쪽 갓길 쪽으로 오프셋 배치하여 60px 이상의 추월로 개방)
+      // Reverse Springs ON ROAD: 갓길에 바짝 밀착(offset=38) & 슬림화(r=13)하여 85px 이상 넓은 통과로 개방
       if (i === 3 || i === 7 || i === 11 || i === 14) {
         const springBaseX = isRightDown ? 560 : 300;
         const springBaseY = yStart + (springBaseX - x1) * ((yEnd - yStart) / (x2 - x1));
         const trackAngle = Math.atan2(yEnd - yStart, x2 - x1);
-        // 중심선에서 한쪽 가드레일 방향으로 26px 오프셋 -> 반대편에 60px 이상 넓은 통과로 확보
         const offsetSign = (i % 2 === 0) ? 1 : -1;
-        const offNx = -Math.sin(trackAngle) * (26 * offsetSign);
-        const offNy = Math.cos(trackAngle) * (26 * offsetSign);
+        const offNx = -Math.sin(trackAngle) * (38 * offsetSign);
+        const offNy = Math.cos(trackAngle) * (38 * offsetSign);
 
         reverseSprings.push({
           x: springBaseX + offNx,
           y: springBaseY + offNy,
-          r: 18,
+          r: 13,
           text: '⚡ 역주행'
         });
       }
@@ -5000,27 +5121,30 @@
         });
       }
 
-      // Rotating Propellers ON ROAD (🛸 회전 윈드 프로펠러)
-      if (i === 1 || i === 5 || i === 9 || i === 13) {
-        const propX = isRightDown ? 480 : 380;
+      // Swirl Funnel
+      if (i === 5 || i === 12) {
+        const funnelX = isRightDown ? 380 : 480;
+        const funnelY = yStart + (funnelX - x1) * ((yEnd - yStart) / (x2 - x1));
+        swirlFunnels.push({
+          x: funnelX,
+          y: funnelY,
+          r: 32,
+          omega: isRightDown ? 0.08 : -0.08,
+          angle: 0
+        });
+      }
+
+      // Rotating Propellers ON ROAD
+      if (i === 9 || i === 15) {
+        const propX = isRightDown ? 450 : 410;
         const propY = yStart + (propX - x1) * ((yEnd - yStart) / (x2 - x1));
         propellers.push({
           x: propX,
           y: propY,
-          r: 38,
-          angle: Math.random() * Math.PI,
-          speed: (i % 2 === 0 ? 0.08 : -0.09),
-          text: '🛸 회전 윈드'
-        });
-      }
-
-      // 360° Loop Roundabout
-      if (i === 3 || i === 7 || i === 11) {
-        swirlFunnels.push({
-          x: 430,
-          y: yStart + 110,
-          r: 45,
-          text: '🌀 360° 루프'
+          r: 24,
+          bladeLen: 42,
+          omega: 0.05,
+          angle: 0
         });
       }
     }
@@ -5028,374 +5152,351 @@
     let countdown = 3;
     let countdownTimer = setInterval(() => {
       countdown--;
-      AudioEngine.playCountdownTick(countdown);
       if (countdown <= 0) {
         clearInterval(countdownTimer);
         countdownTimer = null;
       }
     }, 1000);
 
-    const arrivedParticipants = [];
     const arrivedNicknames = new Set();
+    const arrivedParticipants = [];
     let raceFinishedSent = false;
 
     function updateArrivalsListDOM() {
-      const listEl = document.getElementById('race-live-arrivals-list');
+      const listEl = document.getElementById('marble-live-arrivals-list');
       if (!listEl) return;
-      if (arrivedParticipants.length === 0) {
-        listEl.innerHTML = `<div style="color: var(--text-muted); font-size: 0.95rem; text-align: center; margin-top: 20px;">구슬 레이스 진행 중...</div>`;
-        return;
-      }
-      listEl.innerHTML = arrivedParticipants.map((p, idx) => `
-        <div style="background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.1); border-left: 5px solid ${idx === 0 ? '#f59e0b' : idx === 1 ? '#94a3b8' : idx === 2 ? '#b45309' : '#38bdf8'}; border-radius: 12px; padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 10px rgba(0,0,0,0.3);">
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <span style="font-weight: 900; font-size: 1.05rem; color: ${idx === 0 ? '#fbbf24' : idx === 1 ? '#cbd5e1' : idx === 2 ? '#f59e0b' : '#38bdf8'};">${idx === 0 ? '🥇 1위' : idx === 1 ? '🥈 2위' : idx === 2 ? '🥉 3위' : (idx + 1) + '위'}</span>
-            ${renderAvatarBadgeHtml(p.avatar || '🐶', 34)}
-            <span style="font-size: 1.05rem; font-weight: 900; color: #ffffff;">${escapeHtml(p.nickname)}</span>
+      const isLastMode = winMode === 'last';
+      const totalCount = participants.length;
+      const remainingCount = totalCount - arrivedParticipants.length;
+
+      listEl.innerHTML = `
+        ${isLastMode ? `
+          <div style="background: ${isLight ? '#fef3c7' : 'rgba(245, 158, 11, 0.2)'}; border: 1px solid #f59e0b; border-radius: 10px; padding: 8px; font-size: 0.85rem; font-weight: bold; color: ${isLight ? '#92400e' : '#fef08a'}; text-align: center; margin-bottom: 8px;">
+            🛡️ 최후 생존자 모드 (가장 늦게 도착하면 1등!)<br>
+            현재 레이스 주행 중: <strong>${remainingCount}명</strong>
           </div>
-        </div>
-      `).join('');
+        ` : ''}
+        ${arrivedParticipants.map((p, idx) => {
+          let rankLabel = '';
+          let badgeColor = '';
+          if (!isLastMode) {
+            rankLabel = (idx === 0 ? '🥇 1위' : idx === 1 ? '🥈 2위' : idx === 2 ? '🥉 3위' : `${idx + 1}위`);
+            badgeColor = (idx === 0 ? '#0284c7' : idx === 1 ? '#94a3b8' : idx === 2 ? '#b45309' : '#38bdf8');
+          } else {
+            rankLabel = `골인 (${idx + 1}번째)`;
+            badgeColor = '#ef4444';
+          }
+          return `
+            <div style="display: flex; align-items: center; justify-content: space-between; background: ${isLight ? '#f8fafc' : '#1e293b'}; border: 1px solid ${isLight ? '#e2e8f0' : 'rgba(255,255,255,0.1)'}; border-radius: 12px; padding: 8px 12px; box-shadow: ${isLight ? '0 2px 6px rgba(0,0,0,0.03)' : 'none'};">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                ${renderAvatarBadgeHtml(p.avatar || '🐶', 30)}
+                <span style="font-weight: bold; color: ${isLight ? '#0f172a' : '#ffffff'}; font-size: 0.95rem;">${escapeHtml(p.nickname)}</span>
+              </div>
+              <span style="font-size: 0.85rem; font-weight: 900; color: ${badgeColor};">${rankLabel}</span>
+            </div>
+          `;
+        }).join('')}
+      `;
     }
 
     function loop() {
       if (!isManualCamera) {
-        let maxMarbleY = 0;
-        marbles.forEach(m => {
-          if (!m.arrived && m.y > maxMarbleY) maxMarbleY = m.y;
-        });
-        if (maxMarbleY > 0) {
-          const targetCamY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, maxMarbleY - 220));
-          cameraY += (targetCamY - cameraY) * 0.12;
+        let targetCamY = 0;
+        if (winMode === 'last') {
+          const activeMarbles = marbles.filter(m => !m.arrived);
+          if (activeMarbles.length > 0) {
+            const minY = Math.min(...activeMarbles.map(m => m.y));
+            targetCamY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, minY - 180));
+          } else {
+            targetCamY = finishY - height + 100;
+          }
+        } else {
+          let maxMarbleY = 0;
+          marbles.forEach(m => {
+            if (m.y > maxMarbleY && !m.arrived) maxMarbleY = m.y;
+          });
+          targetCamY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, maxMarbleY - 220));
         }
+        cameraY += (targetCamY - cameraY) * 0.08;
       }
 
       ctx.clearRect(0, 0, width, height);
 
-      // Render Grid Lines
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
-      ctx.lineWidth = 1;
-      const startGridY = Math.floor(cameraY / 40) * 40;
-      for (let y = startGridY; y < cameraY + height; y += 40) {
-        ctx.beginPath();
-        ctx.moveTo(0, y - cameraY);
-        ctx.lineTo(width, y - cameraY);
-        ctx.stroke();
-      }
-
-      // Draw Continuous Racing Road Lanes
-      roadStraights.forEach(st => {
-        if (st.y2 - cameraY > -100 && st.y1 - cameraY < height + 100) {
-          // Asphalt Track Surface
-          ctx.strokeStyle = '#1e293b';
+      // Draw Roads
+      roadStraights.forEach(rd => {
+        if (rd.y2 - cameraY > -100 && rd.y1 - cameraY < height + 100) {
+          ctx.save();
+          // Road Bed
+          ctx.strokeStyle = isLight ? '#e2e8f0' : '#1e293b';
           ctx.lineWidth = ROAD_WIDTH;
+          ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.moveTo(st.x1, st.y1 - cameraY);
-          ctx.lineTo(st.x2, st.y2 - cameraY);
+          ctx.moveTo(rd.x1, rd.y1 - cameraY);
+          ctx.lineTo(rd.x2, rd.y2 - cameraY);
           ctx.stroke();
 
-          // Outer Neon Guardrails
-          const angle = Math.atan2(st.dy, st.dx);
+          // Guardrails
+          const angle = Math.atan2(rd.dy, rd.dx);
           const nx = -Math.sin(angle) * (ROAD_WIDTH / 2);
           const ny = Math.cos(angle) * (ROAD_WIDTH / 2);
 
-          ctx.strokeStyle = '#38bdf8';
-          ctx.lineWidth = 5;
-          ctx.shadowColor = '#38bdf8';
-          ctx.shadowBlur = 8;
+          ctx.strokeStyle = isLight ? '#0284c7' : '#38bdf8';
+          ctx.lineWidth = 4;
+          // Left Rail
           ctx.beginPath();
-          ctx.moveTo(st.x1 + nx, st.y1 + ny - cameraY);
-          ctx.lineTo(st.x2 + nx, st.y2 + ny - cameraY);
-          ctx.moveTo(st.x1 - nx, st.y1 - ny - cameraY);
-          ctx.lineTo(st.x2 - nx, st.y2 - ny - cameraY);
+          ctx.moveTo(rd.x1 + nx, rd.y1 + ny - cameraY);
+          ctx.lineTo(rd.x2 + nx, rd.y2 + ny - cameraY);
           ctx.stroke();
-          ctx.shadowBlur = 0;
+
+          // Right Rail
+          ctx.beginPath();
+          ctx.moveTo(rd.x1 - nx, rd.y1 - ny - cameraY);
+          ctx.lineTo(rd.x2 - nx, rd.y2 - ny - cameraY);
+          ctx.stroke();
 
           // Center Dash Line
-          ctx.strokeStyle = 'rgba(203, 213, 225, 0.4)';
-          ctx.lineWidth = 3;
-          ctx.setLineDash([15, 15]);
+          ctx.strokeStyle = isLight ? '#94a3b8' : 'rgba(255, 255, 255, 0.25)';
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([12, 10]);
           ctx.beginPath();
-          ctx.moveTo(st.x1, st.y1 - cameraY);
-          ctx.lineTo(st.x2, st.y2 - cameraY);
+          ctx.moveTo(rd.x1, rd.y1 - cameraY);
+          ctx.lineTo(rd.x2, rd.y2 - cameraY);
           ctx.stroke();
           ctx.setLineDash([]);
-        }
-      });
-
-      // Draw U-Turn Elbow Curved Roads
-      uTurnElbows.forEach(ut => {
-        if (ut.centerY + 100 - cameraY > 0 && ut.centerY - 100 - cameraY < height) {
-          ctx.strokeStyle = '#1e293b';
-          ctx.lineWidth = ROAD_WIDTH;
-          ctx.beginPath();
-          const startAngle = ut.isRight ? -Math.PI / 2 : Math.PI / 2;
-          const endAngle = ut.isRight ? Math.PI / 2 : 3 * Math.PI / 2;
-          ctx.arc(ut.centerX, ut.centerY - cameraY, ut.radius, startAngle, endAngle);
-          ctx.stroke();
-
-          ctx.strokeStyle = '#38bdf8';
-          ctx.lineWidth = 5;
-          ctx.shadowColor = '#38bdf8';
-          ctx.shadowBlur = 8;
-          ctx.beginPath();
-          ctx.arc(ut.centerX, ut.centerY - cameraY, ut.radius + ROAD_WIDTH / 2, startAngle, endAngle);
-          ctx.moveTo(ut.centerX + (ut.radius - ROAD_WIDTH / 2) * Math.cos(startAngle), ut.centerY + (ut.radius - ROAD_WIDTH / 2) * Math.sin(startAngle) - cameraY);
-          ctx.arc(ut.centerX, ut.centerY - cameraY, Math.max(10, ut.radius - ROAD_WIDTH / 2), startAngle, endAngle);
-          ctx.stroke();
-          ctx.shadowBlur = 0;
-        }
-      });
-
-      // Draw Reverse Springs ON ROAD (펄스 링 연출 포함)
-      reverseSprings.forEach(sp => {
-        if (sp.y + sp.r - cameraY > 0 && sp.y - sp.r - cameraY < height) {
-          if (sp.pulse && sp.pulse > 0) {
-            ctx.fillStyle = `rgba(236, 72, 153, ${sp.pulse * 0.65})`;
-            ctx.beginPath();
-            ctx.arc(sp.x, sp.y - cameraY, sp.r + (1 - sp.pulse) * 35, 0, Math.PI * 2);
-            ctx.fill();
-            sp.pulse -= 0.06;
-          }
-
-          ctx.fillStyle = '#ec4899';
-          ctx.shadowColor = '#ec4899';
-          ctx.shadowBlur = 12;
-          ctx.beginPath();
-          ctx.arc(sp.x, sp.y - cameraY, sp.r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.shadowBlur = 0;
-          ctx.strokeStyle = '#fff';
-          ctx.lineWidth = 2;
-          ctx.stroke();
-
-          ctx.fillStyle = '#fff';
-          ctx.font = 'bold 8.5px Cafe24Surround, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(sp.text, sp.x, sp.y - cameraY);
-        }
-      });
-
-      // Draw Speed Boosters ON ROAD
-      speedBoosters.forEach(sb => {
-        if (sb.y + sb.r - cameraY > 0 && sb.y - sb.r - cameraY < height) {
-          ctx.fillStyle = '#10b981';
-          ctx.shadowColor = '#10b981';
-          ctx.shadowBlur = 10;
-          ctx.beginPath();
-          ctx.arc(sb.x, sb.y - cameraY, sb.r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.shadowBlur = 0;
-          ctx.strokeStyle = '#fff';
-          ctx.lineWidth = 2;
-          ctx.stroke();
-
-          ctx.fillStyle = '#fff';
-          ctx.font = 'bold 8.5px Cafe24Surround, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(sb.text, sb.x, sb.y - cameraY);
-        }
-      });
-
-      // Draw Rotating Propeller Gates ON ROAD (🛸 회전 윈드)
-      propellers.forEach(pr => {
-        pr.angle += pr.speed;
-        if (pr.y + pr.r - cameraY > 0 && pr.y - pr.r - cameraY < height) {
-          ctx.save();
-          ctx.translate(pr.x, pr.y - cameraY);
-          ctx.fillStyle = '#f59e0b';
-          ctx.shadowColor = '#f59e0b';
-          ctx.shadowBlur = 10;
-          for (let b = 0; b < 4; b++) {
-            ctx.rotate(Math.PI / 2);
-            ctx.beginPath();
-            ctx.ellipse(pr.r * 0.45, 0, pr.r * 0.4, 6, 0, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          ctx.shadowBlur = 0;
-
-          ctx.fillStyle = '#0f172a';
-          ctx.strokeStyle = '#f59e0b';
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.arc(0, 0, 13, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = '#fff';
-          ctx.font = 'bold 9px Cafe24Surround, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('🛸', 0, 0);
           ctx.restore();
         }
       });
 
-      // Draw Swirl Funnel Bowls ON ROAD
-      swirlFunnels.forEach(sf => {
-        if (sf.y + sf.r - cameraY > 0 && sf.y - sf.r - cameraY < height) {
-          ctx.fillStyle = 'rgba(168, 85, 247, 0.4)';
-          ctx.strokeStyle = '#a855f7';
-          ctx.lineWidth = 3;
+      // Draw U-Turn Elbows
+      uTurnElbows.forEach(ut => {
+        if (ut.centerY - cameraY > -100 && ut.centerY - cameraY < height + 100) {
+          ctx.save();
+          const startAngle = ut.isRight ? -Math.PI / 2 : Math.PI / 2;
+          const endAngle = ut.isRight ? Math.PI / 2 : Math.PI * 1.5;
+
+          ctx.strokeStyle = isLight ? '#e2e8f0' : '#1e293b';
+          ctx.lineWidth = ROAD_WIDTH;
           ctx.beginPath();
-          ctx.arc(sf.x, sf.y - cameraY, sf.r, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.arc(ut.centerX, ut.centerY - cameraY, ut.radius, startAngle, endAngle);
           ctx.stroke();
 
-          ctx.fillStyle = '#fff';
-          ctx.font = 'bold 11px Cafe24Surround, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(sf.text, sf.x, sf.y - cameraY);
+          // Outer Guardrail
+          ctx.strokeStyle = isLight ? '#0284c7' : '#38bdf8';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(ut.centerX, ut.centerY - cameraY, ut.radius + ROAD_WIDTH / 2, startAngle, endAngle);
+          ctx.stroke();
+
+          // Inner Guardrail
+          ctx.beginPath();
+          ctx.arc(ut.centerX, ut.centerY - cameraY, Math.max(10, ut.radius - ROAD_WIDTH / 2), startAngle, endAngle);
+          ctx.stroke();
+          ctx.restore();
         }
       });
 
-      // Finish Line (Checkered Circuit Finish Banner)
+      // Draw Reverse Springs
+      reverseSprings.forEach(sp => {
+        if (sp.y - cameraY > -50 && sp.y - cameraY < height + 50) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y - cameraY, sp.r, 0, Math.PI * 2);
+          ctx.fillStyle = sp.pulse > 0 ? '#ef4444' : '#dc2626';
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+
+          ctx.font = '900 10px Cafe24Surround, sans-serif';
+          ctx.fillStyle = '#ffffff';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('⚡', sp.x, sp.y - cameraY);
+          ctx.restore();
+        }
+      });
+
+      // Draw Speed Boosters
+      speedBoosters.forEach(sb => {
+        if (sb.y - cameraY > -50 && sb.y - cameraY < height + 50) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sb.x, sb.y - cameraY, sb.r, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(16, 185, 129, 0.4)';
+          ctx.fill();
+          ctx.strokeStyle = '#10b981';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+
+          ctx.font = 'bold 12px sans-serif';
+          ctx.fillStyle = '#10b981';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('⏩', sb.x, sb.y - cameraY);
+          ctx.restore();
+        }
+      });
+
+      // Draw Swirl Funnels
+      swirlFunnels.forEach(sf => {
+        sf.angle += sf.omega;
+        if (sf.y - cameraY > -50 && sf.y - cameraY < height + 50) {
+          ctx.save();
+          ctx.translate(sf.x, sf.y - cameraY);
+          ctx.rotate(sf.angle);
+          ctx.strokeStyle = '#8b5cf6';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          for (let a = 0; a < Math.PI * 4; a += 0.2) {
+            const rad = (a / (Math.PI * 4)) * sf.r;
+            const px = Math.cos(a) * rad;
+            const py = Math.sin(a) * rad;
+            if (a === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+      });
+
+      // Draw Propellers
+      propellers.forEach(pr => {
+        pr.angle += pr.omega;
+        if (pr.y - cameraY > -50 && pr.y - cameraY < height + 50) {
+          ctx.save();
+          ctx.translate(pr.x, pr.y - cameraY);
+          ctx.rotate(pr.angle);
+          ctx.fillStyle = '#f59e0b';
+          for (let b = 0; b < 3; b++) {
+            ctx.save();
+            ctx.rotate((b * Math.PI * 2) / 3);
+            ctx.fillRect(-4, -pr.bladeLen, 8, pr.bladeLen);
+            ctx.restore();
+          }
+          ctx.beginPath();
+          ctx.arc(0, 0, 8, 0, Math.PI * 2);
+          ctx.fillStyle = '#d97706';
+          ctx.fill();
+          ctx.restore();
+        }
+      });
+
+      // Finish Line
       if (finishY - cameraY < height && finishY + 60 - cameraY > 0) {
-        ctx.fillStyle = 'rgba(234, 88, 12, 0.12)';
+        ctx.save();
+        ctx.fillStyle = isLight ? 'rgba(2, 132, 199, 0.08)' : 'rgba(2, 132, 199, 0.15)';
         ctx.fillRect(50, finishY - cameraY, width - 100, 50);
-        ctx.strokeStyle = '#ea580c';
+        ctx.strokeStyle = '#0284c7';
         ctx.lineWidth = 4;
         ctx.setLineDash([10, 10]);
         ctx.beginPath(); ctx.moveTo(50, finishY - cameraY); ctx.lineTo(width - 50, finishY - cameraY); ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = '#c2410c';
+        ctx.fillStyle = '#0284c7';
         ctx.font = '900 18px Cafe24Surround, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('🏁 FINISH LINE (구슬 롤러코스터 결승선) 🏁', width / 2, finishY - cameraY + 32);
+        ctx.fillText(winMode === 'last' ? '🏁 FINISH LINE (구슬 레이스 - 최후 생존자 결승선) 🏁' : '🏁 FINISH LINE (구슬 롤러코스터 결승선) 🏁', width / 2, finishY - cameraY + 32);
+        ctx.restore();
       }
 
+      // Update Marbles Physics
       if (countdown <= 0) {
         marbles.forEach(m => {
           if (m.arrived) return;
 
-          let onRoad = false;
+          // Track Guiding Physics
+          let onTrack = false;
+          let bestNx = 0;
+          let bestNy = 0;
+          let bestDist = 999;
 
-          for (let st of roadStraights) {
-            const minX = Math.min(st.x1, st.x2) - 30;
-            const maxX = Math.max(st.x1, st.x2) + 30;
-            const minY = st.y1 - 30;
-            const maxY = st.y2 + 30;
+          roadStraights.forEach(rd => {
+            const segDx = rd.x2 - rd.x1;
+            const segDy = rd.y2 - rd.y1;
+            const t = Math.max(0, Math.min(1, ((m.x - rd.x1) * segDx + (m.y - rd.y1) * segDy) / rd.lengthSq));
+            const projX = rd.x1 + t * segDx;
+            const projY = rd.y1 + t * segDy;
+            const dist = Math.hypot(m.x - projX, m.y - projY);
 
-            if (m.x >= minX && m.x <= maxX && m.y >= minY && m.y <= maxY) {
-              const targetY = st.y1 + (m.x - st.x1) * st.slope;
-              const distFromCenter = Math.abs(m.y - targetY);
+            if (dist <= ROAD_WIDTH / 2 + 25) {
+              onTrack = true;
+              const angle = Math.atan2(segDy, segDx);
+              const trackDirX = Math.cos(angle);
+              const trackDirY = Math.sin(angle);
 
-              if (distFromCenter <= ROAD_WIDTH / 2) {
-                onRoad = true;
-                const dirX = st.isRightDown ? 1 : -1;
-                m.vx += dirX * 0.45;
-                m.vy = Math.abs(m.vx) * Math.abs(st.slope) + 0.2;
-                break;
-              }
-            }
-          }
+              // Downhill propulsion along road
+              m.vx += trackDirX * 0.18;
+              m.vy += trackDirY * 0.18;
 
-          if (!onRoad) {
-            for (let ut of uTurnElbows) {
-              const dx = m.x - ut.centerX;
-              const dy = m.y - ut.centerY;
-              const dist = Math.hypot(dx, dy);
+              // Center pull
+              const offX = m.x - projX;
+              const offY = m.y - projY;
+              m.vx -= offX * 0.025;
+              m.vy -= offY * 0.025;
 
-              if (dist >= 10 && dist <= ut.radius + ROAD_WIDTH / 2 + 30) {
-                onRoad = true;
-                const angle = Math.atan2(dy, dx);
-                const speed = Math.max(4.2, Math.hypot(m.vx, m.vy));
-
-                if (ut.isRight) {
-                  m.vx = -speed * Math.sin(angle);
-                  m.vy = speed * Math.cos(angle);
-                } else {
-                  m.vx = speed * Math.sin(angle);
-                  m.vy = -speed * Math.cos(angle);
+              // Guardrail containment
+              const maxDist = (ROAD_WIDTH / 2) - m.radius;
+              if (dist > maxDist) {
+                const normX = offX / (dist || 1);
+                const normY = offY / (dist || 1);
+                m.x = projX + normX * maxDist;
+                m.y = projY + normY * maxDist;
+                const dot = m.vx * normX + m.vy * normY;
+                if (dot > 0) {
+                  m.vx -= 1.6 * dot * normX;
+                  m.vy -= 1.6 * dot * normY;
+                  AudioEngine.playTick();
                 }
-                break;
-              }
-            }
-          }
-
-          if (!onRoad) {
-            m.vy += 0.35;
-          }
-
-          m.vx *= 0.985;
-          m.vy = Math.min(Math.max(m.vy, -10.0), 10.0);
-          m.x += m.vx;
-          m.y += m.vy;
-
-          // ============================================================
-          // 100% STRICT ROAD CONTAINMENT & GUARDRAIL BOUNCE
-          // ============================================================
-          let nearestPoint = null;
-          let minCenterlineDist = 999999;
-
-          roadStraights.forEach(st => {
-            const minX = Math.min(st.x1, st.x2) - 80;
-            const maxX = Math.max(st.x1, st.x2) + 80;
-            const minY = st.y1 - 80;
-            const maxY = st.y2 + 80;
-
-            if (m.x >= minX && m.x <= maxX && m.y >= minY && m.y <= maxY) {
-              const dx = st.x2 - st.x1;
-              const dy = st.y2 - st.y1;
-              const t = Math.max(0, Math.min(1, ((m.x - st.x1) * dx + (m.y - st.y1) * dy) / st.lengthSq));
-              const projX = st.x1 + t * dx;
-              const projY = st.y1 + t * dy;
-              const d = Math.hypot(m.x - projX, m.y - projY);
-
-              if (d < minCenterlineDist) {
-                minCenterlineDist = d;
-                nearestPoint = { x: projX, y: projY };
               }
             }
           });
 
+          // U-Turn containment
           uTurnElbows.forEach(ut => {
             const dx = m.x - ut.centerX;
             const dy = m.y - ut.centerY;
-            const distToCenter = Math.hypot(dx, dy);
-            const d = Math.abs(distToCenter - ut.radius);
+            const dist = Math.hypot(dx, dy);
 
-            if (d < minCenterlineDist && ((ut.isRight && m.x >= 640) || (!ut.isRight && m.x <= 220))) {
-              minCenterlineDist = d;
+            if (dist >= 10 && dist <= ut.radius + ROAD_WIDTH / 2 + 25) {
+              onTrack = true;
               const angle = Math.atan2(dy, dx);
-              nearestPoint = { x: ut.centerX + ut.radius * Math.cos(angle), y: ut.centerY + ut.radius * Math.sin(angle) };
+              const tangX = ut.isRight ? -Math.sin(angle) : Math.sin(angle);
+              const tangY = ut.isRight ? Math.cos(angle) : -Math.cos(angle);
+
+              m.vx += tangX * 0.22;
+              m.vy += tangY * 0.22;
+
+              // Radial containment
+              const targetDist = ut.radius;
+              const radDiff = dist - targetDist;
+              m.vx -= (dx / dist) * radDiff * 0.04;
+              m.vy -= (dy / dist) * radDiff * 0.04;
             }
           });
 
-          const MAX_ALLOWED_DIST = (ROAD_WIDTH / 2) - m.radius - 2;
-          if (nearestPoint && minCenterlineDist > MAX_ALLOWED_DIST) {
-            const dx = m.x - nearestPoint.x;
-            const dy = m.y - nearestPoint.y;
-            const normDist = Math.hypot(dx, dy) || 1;
-            const nx = dx / normDist;
-            const ny = dy / normDist;
+          // General physics drag
+          m.vx *= 0.985;
+          m.vy *= 0.985;
+          m.vy += 0.08; // Base Gravity
+          m.x += m.vx;
+          m.y += m.vy;
 
-            // Clamp marble strictly back inside the road
-            m.x = nearestPoint.x + nx * MAX_ALLOWED_DIST;
-            m.y = nearestPoint.y + ny * MAX_ALLOWED_DIST;
-
-            // Bounce inward off neon guardrail wall
-            const vDotN = m.vx * nx + m.vy * ny;
-            if (vDotN > 0) {
-              m.vx -= 1.7 * vDotN * nx;
-              m.vy -= 1.7 * vDotN * ny;
-              AudioEngine.playTick();
+          // Anti-sticking: 구슬이 정체되거나 끼이지 않도록 강력한 안티스틱 가속
+          if (Math.hypot(m.vx, m.vy) < 1.0) {
+            m.stuckFrames = (m.stuckFrames || 0) + 1;
+            if (m.stuckFrames > 45) { // 0.75초 정체 시
+              m.vy += 1.8;
+              m.vx += (m.x < 430 ? 1.0 : -1.0);
+              m.reverseCooldown = 120;
             }
-          }
-
-          // Anti-Sticking Auto Push
-          if (Math.hypot(m.vx, m.vy) < 1.2) {
-            m.vy += 0.8;
-            m.vx += (m.x < 430 ? 0.5 : -0.5);
+          } else {
+            m.stuckFrames = 0;
           }
 
           if (m.reverseCooldown && m.reverseCooldown > 0) {
             m.reverseCooldown--;
           }
 
-          // Reverse Springs ON ROAD (⚡ 역주행 - 연속 궤적 감지 & 면역 쿨다운 & 슬림 반발)
+          // ⚡ 역주행 스프링 충돌 물리 (무한 갇힘 해결: 위로 솟구치지 않고 아래로 감속 통과 + 3초 면역)
           reverseSprings.forEach(sp => {
             if (m.reverseCooldown && m.reverseCooldown > 0) return;
 
@@ -5403,64 +5504,40 @@
             const dy = m.y - sp.y;
             const dist = Math.hypot(dx, dy);
 
-            // 궤적 충돌 감지 (고속 구슬의 터널링 완전 차단)
-            const prevX = m.x - m.vx;
-            const prevY = m.y - m.vy;
-            const segDx = m.x - prevX;
-            const segDy = m.y - prevY;
-            const segLenSq = segDx * segDx + segDy * segDy || 1;
-            const t = Math.max(0, Math.min(1, ((sp.x - prevX) * segDx + (sp.y - prevY) * segDy) / segLenSq));
-            const projX = prevX + t * segDx;
-            const projY = prevY + t * segDy;
-            const trajDist = Math.hypot(sp.x - projX, sp.y - projY);
-
-            if (dist < m.radius + sp.r || trajDist < m.radius + sp.r) {
+            if (dist < m.radius + sp.r) {
               sp.pulse = 1.0;
-              m.reverseCooldown = 40; // 40프레임 동안 역주행 면역으로 무한 정체 탈출 보장!
-              m.vy = -4.0 - Math.random() * 2.0; // 다이나믹한 순간 감속/역주행 튕김
-              m.vx = (m.x < sp.x ? -4.5 : 4.5) + (Math.random() - 0.5) * 2.0;
+              m.reverseCooldown = 180; // 3초간 역주행 면역으로 무한 정체 완전 탈출!
+              m.vy = 0.5 + Math.random() * 0.3; // 위로 튕기지 않고 아래로 부드럽게 감속 통과!
+              m.vx = (m.x < sp.x ? -2.8 : 2.8); // 갓길 바깥쪽으로 튕김
               AudioEngine.playCorrect();
             }
           });
 
-          // Speed Boosters ON ROAD (⏩ SPEED)
+          // Speed Boosters
           speedBoosters.forEach(sb => {
             const dx = m.x - sb.x;
             const dy = m.y - sb.y;
             const dist = Math.hypot(dx, dy);
             if (dist < m.radius + sb.r && dist > 0) {
-              m.vx *= 1.8;
-              m.vy *= 1.8;
+              m.vx *= 1.7;
+              m.vy *= 1.7;
               AudioEngine.playTick();
             }
           });
 
-          // Rotating Propellers ON ROAD (🛸 회전 윈드 - 아수라장 튕김)
+          // Propellers collision
           propellers.forEach(pr => {
             const dx = m.x - pr.x;
             const dy = m.y - pr.y;
             const dist = Math.hypot(dx, dy);
-            if (dist < m.radius + pr.r && dist > 0) {
-              const hitAngle = Math.atan2(dy, dx);
-              const pushSpeed = 7.5;
-              m.vx = Math.cos(pr.angle + hitAngle) * pushSpeed + (dx / dist) * 3;
-              m.vy = Math.sin(pr.angle + hitAngle) * pushSpeed + (dy / dist) * 3;
+            if (dist < m.radius + pr.r + 15) {
+              m.vx += (Math.random() - 0.5) * 4.0;
+              m.vy += 1.5;
               AudioEngine.playTick();
             }
           });
 
-          // 360° Loop Roundabout ON ROAD
-          swirlFunnels.forEach(sf => {
-            const dx = m.x - sf.x;
-            const dy = m.y - sf.y;
-            const dist = Math.hypot(dx, dy);
-            if (dist < m.radius + sf.r && dist > 0) {
-              m.vx = -dy * 0.15;
-              m.vy = dx * 0.15 + 1.5;
-            }
-          });
-
-          // Finish Line Trigger
+          // Finish Line collision
           if (m.y >= finishY && !m.arrived) {
             m.arrived = true;
             if (!arrivedNicknames.has(m.nickname)) {
@@ -5476,6 +5553,7 @@
           }
         });
 
+        // Marble vs Marble collision
         for (let i = 0; i < marbles.length; i++) {
           for (let j = i + 1; j < marbles.length; j++) {
             const m1 = marbles[i];
@@ -5506,116 +5584,98 @@
           }
         }
 
+        // All finished overlay
         if (arrivedParticipants.length === participants.length && !raceFinishedSent) {
           raceFinishedSent = true;
           const canvasBox = canvas.parentElement;
           if (canvasBox && !document.getElementById('race-finish-announcement-overlay')) {
             const overlay = document.createElement('div');
             overlay.id = 'race-finish-announcement-overlay';
-            overlay.style.cssText = 'position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 100; background: rgba(15, 23, 42, 0.96); border: 2.5px solid #38bdf8; border-radius: 24px; padding: 30px 36px; text-align: center; box-shadow: 0 0 50px rgba(56, 189, 248, 0.6); width: 85%; max-width: 480px; backdrop-filter: blur(8px);';
+            overlay.style.cssText = `position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 100; background: ${isLight ? 'rgba(255, 255, 255, 0.96)' : 'rgba(15, 23, 42, 0.95)'}; border: 3px solid #0284c7; border-radius: 20px; padding: 24px 32px; text-align: center; box-shadow: 0 0 40px rgba(2, 132, 199, 0.85); width: 85%; max-width: 480px; backdrop-filter: blur(8px);`;
+
+            let champ = arrivedParticipants[0];
+            if (winMode === 'last') {
+              champ = arrivedParticipants[arrivedParticipants.length - 1];
+            }
+
             overlay.innerHTML = `
-              <div style="font-size: 3.2rem; margin-bottom: 8px;">🔮</div>
-              <h2 style="font-size: 1.7rem; color: #38bdf8; font-weight: 900; margin-bottom: 10px;">구슬 롤러코스터 전원 도착 완료!</h2>
-              <p style="color: #cbd5e1; font-size: 1.05rem; margin-bottom: 24px; line-height: 1.6; font-weight: 600;">모든 구슬이 결승선을 통과했습니다.<br>버튼을 누르면 최종 순위와 명예의 전당을 공개합니다!</p>
-              <button id="btn-trigger-race-results-now" class="btn btn-primary" style="font-size: 1.25rem; padding: 16px 30px; background: linear-gradient(135deg, #0284c7, #2563eb); border: none; font-weight: 900; box-shadow: 0 5px 0 #1d4ed8, 0 10px 24px rgba(2, 132, 199, 0.35); cursor: pointer; width: 100%; border-radius: 14px;">
-                🏆 최종 순위 발표 & 명예의 전당 보기
+              <div style="font-size: 2.5rem; margin-bottom: 8px;">${winMode === 'last' ? '🛡️' : '👑'}</div>
+              <h3 style="font-size: 1.6rem; color: #0284c7; font-weight: 900; margin: 0 0 8px 0;">${winMode === 'last' ? '최후의 생존자 결정!' : '모든 구슬 도착 완료!'}</h3>
+              <p style="color: ${isLight ? '#475569' : '#e2e8f0'}; font-size: 1.05rem; margin-bottom: 18px; line-height: 1.5;">
+                ${winMode === 'last' ? '끝까지 트랙을 버티며 가장 늦게 도착한 최후의 1등:' : '가장 먼저 결승선을 통과한 선착순 1등:'}<br>
+                <strong style="color: #0284c7; font-size: 1.35rem;">${champ?.avatar || ''} ${escapeHtml(champ?.nickname || '')}</strong>
+              </p>
+              <button id="btn-overlay-goto-result" class="btn btn-primary" style="font-size: 1.15rem; padding: 12px 28px; background: linear-gradient(135deg, #0284c7, #2563eb); border: none; font-weight: 900; box-shadow: 0 4px 15px rgba(2, 132, 199, 0.4); cursor: pointer;">
+                🏆 최종 명예의 전당 보기
               </button>
             `;
             canvasBox.appendChild(overlay);
 
-            document.getElementById('btn-trigger-race-results-now')?.addEventListener('click', async () => {
-              if (marbleRaceAnimId) cancelAnimationFrame(marbleRaceAnimId);
-              await updateRoomMeta(roomId, { status: 'COIN_RACE_RESULT', coinRaceResults: arrivedParticipants });
+            document.getElementById('btn-overlay-goto-result')?.addEventListener('click', async () => {
+              let finalResults = arrivedParticipants.slice();
+              if (winMode === 'last') {
+                finalResults = arrivedParticipants.slice().reverse().map((p, idx) => ({
+                  nickname: p.nickname,
+                  avatar: p.avatar,
+                  rank: idx + 1
+                }));
+              } else {
+                finalResults = arrivedParticipants.map((p, idx) => ({
+                  nickname: p.nickname,
+                  avatar: p.avatar,
+                  rank: idx + 1
+                }));
+              }
+              await updateRoomMeta(roomId, { status: 'COIN_RACE_RESULT', coinRaceResults: finalResults });
             });
           }
         }
       }
 
+      // Draw Marbles
       marbles.forEach(m => {
-        if (m.y + m.radius - cameraY > 0 && m.y - m.radius - cameraY < height) {
+        if (m.y - cameraY > -50 && m.y - cameraY < height + 50) {
           ctx.save();
-          
-          // 1. Ambient Drop Shadow underneath 3D Marble
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-          ctx.beginPath();
-          ctx.ellipse(m.x, m.y - cameraY + 4, m.radius, m.radius * 0.4, 0, 0, Math.PI * 2);
-          ctx.fill();
-
-          // 2. Multi-stop 3D Sphere Radial Gradient
-          const grad = ctx.createRadialGradient(
-            m.x - m.radius * 0.35, m.y - cameraY - m.radius * 0.35, m.radius * 0.1,
-            m.x, m.y - cameraY, m.radius
-          );
-          grad.addColorStop(0, '#ffffff');
-          grad.addColorStop(0.25, m.color);
-          grad.addColorStop(0.75, m.color);
-          grad.addColorStop(1, '#090d16');
-
           ctx.beginPath();
           ctx.arc(m.x, m.y - cameraY, m.radius, 0, Math.PI * 2);
-          ctx.fillStyle = grad;
-          ctx.shadowColor = m.color;
-          ctx.shadowBlur = 12;
+          ctx.fillStyle = m.color;
           ctx.fill();
-          ctx.shadowBlur = 0;
-
-          // 3. Top Specular Glossy Reflection Arc
-          ctx.save();
-          ctx.beginPath();
-          ctx.ellipse(m.x - m.radius * 0.25, m.y - cameraY - m.radius * 0.3, m.radius * 0.45, m.radius * 0.22, -Math.PI / 6, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
-          ctx.fill();
-          ctx.restore();
-
-          // 4. Outer Metallic Glowing Rim
           ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2.2;
+          ctx.lineWidth = 2.5;
           ctx.stroke();
 
-          // 5. 3D Symbol inside Marble
-          ctx.fillStyle = '#ffffff';
-          ctx.font = '18px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.shadowColor = 'rgba(0,0,0,0.5)';
-          ctx.shadowBlur = 3;
-          ctx.fillText(m.avatar, m.x, m.y - cameraY);
-          ctx.shadowBlur = 0;
-
-          // 6. Floating 3D Capsule Pill Name Tag
-          const nameStr = m.nickname.slice(0, 5);
-          ctx.font = 'bold 9px Cafe24Surround, sans-serif';
-          const tw = ctx.measureText(nameStr).width;
-          const pw = tw + 10;
-          const ph = 14;
-          const px = m.x - pw / 2;
-          const py = m.y - cameraY - m.radius - 16;
-
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-          ctx.strokeStyle = '#38bdf8';
-          ctx.lineWidth = 1.2;
+          // 3D Glass Sphere Specular Shine
           ctx.beginPath();
-          ctx.roundRect(px, py, pw, ph, 7);
+          ctx.arc(m.x - m.radius * 0.35, m.y - cameraY - m.radius * 0.35, m.radius * 0.32, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
           ctx.fill();
-          ctx.stroke();
 
-          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 15px sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(nameStr, m.x, py + ph / 2);
+          ctx.fillText(m.avatar, m.x, m.y - cameraY);
 
+          ctx.font = '900 11px Cafe24Surround, sans-serif';
+          ctx.fillStyle = isLight ? '#0f172a' : '#ffffff';
+          ctx.fillText(m.nickname.slice(0, 4), m.x, m.y - cameraY + m.radius + 12);
           ctx.restore();
         }
       });
 
+      // Countdown overlay
       if (countdown > 0) {
-        ctx.fillStyle = 'rgba(9, 13, 22, 0.65)';
+        ctx.save();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
         ctx.fillRect(0, 0, width, height);
-        ctx.fillStyle = '#38bdf8';
-        ctx.font = '900 90px Cafe24Surround, sans-serif';
+        ctx.fillStyle = '#0284c7';
+        ctx.font = '900 110px Cafe24Surround, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(countdown > 0 ? countdown : 'GO!', width / 2, height / 2);
+        ctx.fillText(countdown, width / 2, height / 2);
+        ctx.font = 'bold 24px Cafe24Surround, sans-serif';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(winMode === 'last' ? '🛡️ 최후 생존자 모드! 출발 준비!' : '출발 준비!', width / 2, height / 2 + 80);
+        ctx.restore();
       }
 
       marbleRaceAnimId = requestAnimationFrame(loop);
@@ -5624,7 +5684,6 @@
     loop();
 
     document.getElementById('btn-force-finish-marble-race')?.addEventListener('click', async () => {
-      if (marbleRaceAnimId) cancelAnimationFrame(marbleRaceAnimId);
       participants.forEach(p => {
         if (!arrivedNicknames.has(p.nickname)) {
           arrivedNicknames.add(p.nickname);
@@ -5635,7 +5694,21 @@
           });
         }
       });
-      await updateRoomMeta(roomId, { status: 'COIN_RACE_RESULT', coinRaceResults: arrivedParticipants });
+      let finalResults = arrivedParticipants.slice();
+      if (winMode === 'last') {
+        finalResults = arrivedParticipants.slice().reverse().map((p, idx) => ({
+          nickname: p.nickname,
+          avatar: p.avatar,
+          rank: idx + 1
+        }));
+      } else {
+        finalResults = arrivedParticipants.map((p, idx) => ({
+          nickname: p.nickname,
+          avatar: p.avatar,
+          rank: idx + 1
+        }));
+      }
+      await updateRoomMeta(roomId, { status: 'COIN_RACE_RESULT', coinRaceResults: finalResults });
     });
   }
 
@@ -5651,6 +5724,8 @@
 
     const isStandalone = !!roomData.meta?.isStandaloneRace;
     const isMarble = roomData.meta?.raceType === 'marble';
+    const isLight = roomData.meta?.raceTheme === 'light';
+    const winMode = roomData.meta?.raceWinMode || 'first';
     const raceResults = roomData.meta?.coinRaceResults || [];
     const first = raceResults[0] || {};
     const second = raceResults[1] || {};
@@ -5661,11 +5736,15 @@
       AudioEngine.playFanfare();
     }
 
+    const cardBg = isLight ? '#ffffff' : '#0f172a';
+    const cardBorder = isLight ? '2px solid #cbd5e1' : '2px solid rgba(56, 189, 248, 0.3)';
+    const cardShadow = isLight ? '0 25px 60px rgba(0, 0, 0, 0.08)' : '0 25px 60px rgba(0, 0, 0, 0.7), 0 0 40px rgba(56, 189, 248, 0.15)';
+
     container.innerHTML = `
-      <div class="quiz-display-container" id="coin-race-result-card" style="padding: 36px 30px; max-width: 1000px; margin: 0 auto; text-align: center; background: #0f172a; border: 2px solid rgba(56, 189, 248, 0.3); border-radius: 24px; box-shadow: 0 25px 60px rgba(0, 0, 0, 0.7), 0 0 40px rgba(56, 189, 248, 0.15);">
+      <div class="quiz-display-container" id="coin-race-result-card" style="padding: 36px 30px; max-width: 1000px; margin: 0 auto; text-align: center; background: ${cardBg}; border: ${cardBorder}; border-radius: 24px; box-shadow: ${cardShadow};">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; flex-wrap: wrap; gap: 12px;">
-          <h2 style="font-size: 2.2rem; background: linear-gradient(135deg, #ea580c, #d97706); -webkit-background-clip: text; -webkit-text-fill-color: transparent; font-weight: 900; margin: 0;">
-            🏆 ${isMarble ? '선착순 구슬 롤러코스터' : '선착순 핑퐁 낙하'} 레이스 최종 명예의 전당!
+          <h2 style="font-size: 2.2rem; background: ${winMode === 'last' ? 'linear-gradient(135deg, #10b981, #059669)' : 'linear-gradient(135deg, #ea580c, #d97706)'}; -webkit-background-clip: text; -webkit-text-fill-color: transparent; font-weight: 900; margin: 0;">
+            🏆 ${isMarble ? '선착순 구슬 롤러코스터' : '선착순 핑퐁 낙하'} ${winMode === 'last' ? '[최후 생존자 모드]' : ''} 최종 명예의 전당!
           </h2>
           ${renderBgmVolumeControlHtml('coin-result')}
         </div>
@@ -5673,48 +5752,47 @@
         <div class="podium-wrapper" style="margin: 30px 0;">
           <div class="podium-step podium-2">
             <div style="display: flex; justify-content: center; margin-bottom: 6px;">${renderAvatarBadgeHtml(second.avatar || '🥈', 64)}</div>
-            <div style="font-size: 1.2rem;">${escapeHtml(second.nickname || '-')}</div>
-            <div style="font-size: 1rem; color: #e2e8f0; margin-top: 4px;">🥈 레이스 2위</div>
+            <div style="font-size: 1.2rem; font-weight: bold; color: #fff;">${escapeHtml(second.nickname || '-')}</div>
+            <div style="font-size: 1rem; color: #e2e8f0; margin-top: 4px;">${winMode === 'last' ? '🥈 서바이벌 2위' : '🥈 레이스 2위'}</div>
           </div>
 
           <div class="podium-step podium-1">
-            <div style="font-size: 1.2rem; color: #fef08a;">👑 레이스 챔피언 👑</div>
+            <div style="font-size: 1.2rem; color: #fef08a; font-weight: 900;">${winMode === 'last' ? '🛡️ 최후의 생존자 챔피언 🛡️' : '👑 레이스 챔피언 👑'}</div>
             <div style="display: flex; justify-content: center; margin-bottom: 6px;">${renderAvatarBadgeHtml(first.avatar || '🥇', 84)}</div>
-            <div style="font-size: 1.4rem; color: #fff;">${escapeHtml(first.nickname || '-')}</div>
-            <div style="font-size: 1.2rem; color: #fef08a; margin-top: 4px;">🥇 레이스 1위 우승!</div>
+            <div style="font-size: 1.4rem; font-weight: 900; color: #fff;">${escapeHtml(first.nickname || '-')}</div>
+            <div style="font-size: 1.2rem; color: #fef08a; margin-top: 4px; font-weight: bold;">${winMode === 'last' ? '🥇 최후 생존 1위 우승!' : '🥇 레이스 1위 우승!'}</div>
           </div>
 
           <div class="podium-step podium-3">
             <div style="display: flex; justify-content: center; margin-bottom: 6px;">${renderAvatarBadgeHtml(third.avatar || '🥉', 64)}</div>
-            <div style="font-size: 1.2rem;">${escapeHtml(third.nickname || '-')}</div>
-            <div style="font-size: 1rem; color: #fde68a; margin-top: 4px;">🥉 레이스 3위</div>
+            <div style="font-size: 1.2rem; font-weight: bold; color: #fff;">${escapeHtml(third.nickname || '-')}</div>
+            <div style="font-size: 1rem; color: #fde68a; margin-top: 4px;">${winMode === 'last' ? '🥉 서바이벌 3위' : '🥉 레이스 3위'}</div>
           </div>
         </div>
 
-        <h3 style="font-size: 1.5rem; color: #38bdf8; font-weight: 900; margin: 28px 0 14px 0;">전체 레이스 순위</h3>
+        <h3 style="font-size: 1.5rem; color: ${isLight ? '#0284c7' : '#38bdf8'}; font-weight: 900; margin: 28px 0 14px 0;">전체 레이스 순위</h3>
         <div style="max-width: 620px; margin: 0 auto 32px auto; display: flex; flex-direction: column; gap: 10px;">
           ${raceResults.map((r, idx) => `
-            <div class="leaderboard-row ${idx === 0 ? 'rank-1' : ''}">
+            <div class="leaderboard-row ${idx === 0 ? 'rank-1' : ''}" style="${isLight ? 'background: #f8fafc; border: 1.5px solid #e2e8f0; color: #0f172a;' : ''}">
               <div style="display: flex; align-items: center; gap: 14px;">
                 <div class="rank-badge">${idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : (idx + 1)}</div>
                 ${renderAvatarBadgeHtml(r.avatar || '🐶', 34, 'margin-right: 4px;')}
-                <span style="font-size: 1.15rem; font-weight: 800;">${escapeHtml(r.nickname)}</span>
+                <span class="player-name" style="${isLight ? 'color: #0f172a;' : ''}">${escapeHtml(r.nickname)}</span>
               </div>
-              <span style="color: #ea580c; font-weight: 900; font-size: 1.05rem;">최종 ${idx + 1}위 도착</span>
+              <div style="font-weight: 900; color: ${idx === 0 ? '#f59e0b' : (isLight ? '#64748b' : '#38bdf8')}; font-size: 1.1rem;">
+                ${idx === 0 ? (winMode === 'last' ? '🛡️ 최후의 1등' : '🏆 우승') : `${idx + 1}위`}
+              </div>
             </div>
           `).join('')}
         </div>
 
         <div style="display: flex; justify-content: center; gap: 16px; flex-wrap: wrap;">
-          <button id="btn-replay-coin-race" class="btn btn-primary" style="font-size: 1.15rem; padding: 14px 28px; background: linear-gradient(135deg, #f97316, #ea580c); border: none; font-weight: 900; box-shadow: 0 4px 0 #9a3412, 0 8px 20px rgba(234, 88, 12, 0.35); cursor: pointer;">
-            🔄 레이스 재경기 (대기실로)
-          </button>
-          <button id="btn-finish-race-to-lobby" class="btn btn-danger" style="font-size: 1.15rem; padding: 14px 28px; box-shadow: 0 4px 0 #991b1b; cursor: pointer;">
-            ${isStandalone ? '🏠 선착순 게임 마감 & 메인으로' : '🏁 퀴즈 완료 및 대기실로 방 초기화'}
+          <button id="btn-replay-coin-race" class="btn btn-primary" style="font-size: 1.2rem; padding: 14px 32px; background: linear-gradient(135deg, #f59e0b, #d97706); border: none; font-weight: 900; box-shadow: 0 4px 15px rgba(245, 158, 11, 0.4); cursor: pointer;">
+            🔄 다시 레이스 하기 (대기실 이동)
           </button>
           ${isStandalone ? `
             <button id="btn-exit-standalone-main" class="btn btn-secondary" style="font-size: 1.1rem; padding: 12px 20px;">
-              🏠 메인 화면으로 이동
+              🏠 메인 대시보드로 나가기
             </button>
           ` : `
             <button id="btn-back-to-quiz-podium" class="btn btn-secondary" style="font-size: 1.1rem; padding: 12px 20px;">
@@ -5736,7 +5814,7 @@
     });
 
     document.getElementById('btn-finish-race-to-lobby')?.addEventListener('click', async () => {
-          sessionStorage.setItem('trigger_splash_after_game', 'true');
+      sessionStorage.setItem('trigger_splash_after_game', 'true');
       if (isStandalone) {
         if (confirm('선착순 게임을 완료하고 메인 화면으로 이동하시겠습니까?')) {
           window.location.search = '';
@@ -5772,22 +5850,28 @@
     const myParticipant = (roomData.participants && roomData.participants[studentId]) || {};
 
     if (status === 'COIN_RACE_LOBBY') {
-      if (document.getElementById('student-coin-race-lobby-card')) return;
+      const isMarble = roomData.meta?.raceType === 'marble';
+      const winMode = roomData.meta?.raceWinMode || 'first';
+      const existingLobby = document.getElementById('student-coin-race-lobby-card');
+      if (existingLobby && existingLobby.dataset.racetype === (isMarble ? 'marble' : 'pinball') && existingLobby.dataset.winmode === winMode) return;
+
       const allP = Object.values(roomData.participants || {});
       allP.sort((a, b) => (b.score || 0) - (a.score || 0));
       const myRank = allP.findIndex(p => p.nickname === nickname) + 1;
       const coins = getCoinAllocation(myRank, allP.length);
+
       container.innerHTML = `
-        <div class="mobile-view" id="student-coin-race-lobby-card">
-          <div class="mobile-card" style="text-align: center; border-color: #f59e0b;">
-            <div style="font-size: 3.5rem; margin-bottom: 10px;">🎰</div>
-            <h2 style="font-size: 1.5rem; color: #f59e0b;">선착순 코인 핑퐁 낙하 레이스 대기 중!</h2>
-            <div style="font-size: 2rem; margin: 16px 0;">${'🪙'.repeat(coins)}</div>
+        <div class="mobile-view" id="student-coin-race-lobby-card" data-racetype="${isMarble ? 'marble' : 'pinball'}" data-winmode="${winMode}">
+          <div class="mobile-card" style="text-align: center; border-color: ${isMarble ? '#0284c7' : '#f59e0b'};">
+            <div style="font-size: 3.5rem; margin-bottom: 10px;">${isMarble ? '🔮' : '🎰'}</div>
+            <h2 style="font-size: 1.5rem; color: ${isMarble ? '#0284c7' : '#f59e0b'};">${isMarble ? '선착순 구슬 롤러코스터 대기 중!' : '선착순 코인 핑퐁 낙하 레이스 대기 중!'}</h2>
+            ${winMode === 'last' ? '<div style="background: rgba(16, 185, 129, 0.15); border: 1px solid #10b981; border-radius: 8px; padding: 6px; color: #10b981; font-weight: bold; font-size: 0.9rem; margin: 10px 0;">🛡️ 꼴찌가 1등 모드 (가장 늦게 도착하면 우승!)</div>' : ''}
+            <div style="font-size: 2rem; margin: 16px 0;">${isMarble ? '🔮'.repeat(coins) : '🪙'.repeat(coins)}</div>
             <p style="font-size: 1.2rem; font-weight: bold; color: #38bdf8;">
-              ${myRank > 0 ? myRank + '위 달성' : ''} → 코인 <span style="color: #fbbf24; font-size: 1.4rem;">${coins}개</span> 획득!
+              ${myRank > 0 ? myRank + '위 달성' : ''} → ${isMarble ? '구슬' : '코인'} <span style="color: #fbbf24; font-size: 1.4rem;">${coins}개</span> 획득!
             </p>
             <p style="color: var(--text-muted); margin-top: 14px; font-size: 0.95rem;">
-              전자칠판/선생님 화면에서 레이스가 출발합니다.<br>본인의 코인 낙하를 응원하세요!
+              전자칠판/선생님 화면에서 레이스가 출발합니다.<br>본인의 ${isMarble ? '구슬 질주' : '코인 낙하'}를 응원하세요!
             </p>
           </div>
         </div>
@@ -5796,17 +5880,20 @@
     }
 
     if (status === 'COIN_RACE_RUNNING') {
+      const isMarble = roomData.meta?.raceType === 'marble';
+      const winMode = roomData.meta?.raceWinMode || 'first';
       if (document.getElementById('student-coin-race-running-card')) return;
       container.innerHTML = `
         <div class="mobile-view" id="student-coin-race-running-card">
           <div class="mobile-card" style="text-align: center; border-color: #ec4899;">
-            <div style="font-size: 3.5rem; margin-bottom: 10px;" class="countdown-badge-pulse">🏎️💨</div>
-            <h2 style="font-size: 1.5rem; color: #ec4899;">핑퐁 낙하 레이스 진행 중!</h2>
+            <div style="font-size: 3.5rem; margin-bottom: 10px;" class="countdown-badge-pulse">${isMarble ? '🔮🏎️' : '🎰💨'}</div>
+            <h2 style="font-size: 1.5rem; color: #ec4899;">${isMarble ? '구슬 롤러코스터 질주 중!' : '핑퐁 낙하 레이스 진행 중!'}</h2>
+            ${winMode === 'last' ? '<div style="color: #10b981; font-weight: bold; margin: 6px 0;">🛡️ 최후 생존자 모드 진행 중!</div>' : ''}
             <p style="color: #475569; font-size: 1.1rem; margin-top: 12px; font-weight: 700;">
-              ${avatar} <strong>${escapeHtml(nickname)}</strong> 님의 코인이 장애물을 튕기며 떨어지고 있습니다!
+              ${avatar} <strong>${escapeHtml(nickname)}</strong> 님의 ${isMarble ? '구슬이' : '코인이'} 질주하고 있습니다!
             </p>
             <p style="color: var(--text-muted); margin-top: 14px; font-size: 0.95rem;">
-              전자칠판 화면을 보며 실시간 낙하 순위를 확인해 보세요!
+              전자칠판 화면을 보며 실시간 순위를 확인해 보세요!
             </p>
           </div>
         </div>
@@ -5815,17 +5902,22 @@
     }
 
     if (status === 'COIN_RACE_RESULT') {
+      const isMarble = roomData.meta?.raceType === 'marble';
+      const winMode = roomData.meta?.raceWinMode || 'first';
       if (document.getElementById('student-coin-race-result-card')) return;
       const raceResults = roomData.meta?.coinRaceResults || [];
       const myRaceEntry = raceResults.find(r => r.nickname === nickname);
       const myRaceRank = myRaceEntry ? myRaceEntry.rank : '집계 중';
+      const isWinner = myRaceRank === 1;
+
       container.innerHTML = `
         <div class="mobile-view" id="student-coin-race-result-card">
           <div class="mobile-card" style="text-align: center; border-color: #f59e0b;">
-            <div style="font-size: 3.5rem; margin-bottom: 10px;">🏆</div>
-            <h2 style="font-size: 1.6rem; color: #fbbf24;">핑퐁 낙하 레이스 종료!</h2>
-            <div style="font-size: 2.2rem; font-weight: 900; color: #38bdf8; margin: 16px 0;">
-              최종 ${typeof myRaceRank === 'number' ? myRaceRank + '위' : myRaceRank}!
+            <div style="font-size: 3.5rem; margin-bottom: 10px;">${isWinner ? (winMode === 'last' ? '🛡️' : '👑') : '🏆'}</div>
+            <h2 style="font-size: 1.6rem; color: #fbbf24;">${isMarble ? '구슬 롤러코스터' : '선착순 레이스'} 종료!</h2>
+            ${winMode === 'last' ? '<div style="color: #10b981; font-weight: bold; font-size: 0.95rem; margin-bottom: 6px;">🛡️ 최후 생존자 꼴찌가 1등 모드</div>' : ''}
+            <div style="font-size: 2.2rem; font-weight: 900; color: ${isWinner ? '#fbbf24' : '#38bdf8'}; margin: 16px 0;">
+              ${isWinner ? (winMode === 'last' ? '🥇 최후의 1등 우승!' : '🥇 레이스 1위 우승!') : `최종 ${typeof myRaceRank === 'number' ? myRaceRank + '위' : myRaceRank}!`}
             </div>
             <p style="color: var(--text-muted); font-size: 1rem;">
               레이스에 열심히 참여해 주셔서 감사합니다! 👏
@@ -5854,12 +5946,26 @@
 
     if (status === 'COUNTDOWN') {
       const countNum = meta.countdownNumber !== undefined ? meta.countdownNumber : 3;
+      const existingCard = container.querySelector('#student-countdown-card');
+      if (existingCard && existingCard.dataset.qindex == qIndex) {
+        const badge = existingCard.querySelector('#student-countdown-badge');
+        if (badge) {
+          const newText = countNum > 0 ? String(countNum) : '🚀 START!';
+          if (badge.textContent !== newText) {
+            badge.textContent = newText;
+            badge.classList.remove('pulse-active');
+            void badge.offsetWidth;
+            badge.classList.add('pulse-active');
+          }
+        }
+        return;
+      }
       container.innerHTML = `
-        <div class="mobile-view" id="student-countdown-card">
+        <div class="mobile-view" id="student-countdown-card" data-qindex="${qIndex}">
           <div class="mobile-card" style="text-align: center; border-color: #f59e0b; padding: 40px 20px;">
             <div style="font-size: 1.2rem; color: #38bdf8; font-weight: bold; margin-bottom: 10px;">Q${qIndex + 1} / ${questions.length} 문제 준비!</div>
             <h3 style="font-size: 1.35rem; color: #1e293b; margin-bottom: 16px; font-weight: 800;">${parseMath(currentQ.question || '')}</h3>
-            <div class="countdown-badge-pulse" style="font-size: 5.5rem; font-weight: 900; color: #fbbf24; text-shadow: 0 0 30px rgba(251, 191, 36, 0.7); margin: 15px 0;">
+            <div id="student-countdown-badge" class="countdown-badge-pulse pulse-active" style="font-size: 5.5rem; font-weight: 900; color: #fbbf24; text-shadow: 0 0 30px rgba(251, 191, 36, 0.7); margin: 15px 0;">
               ${countNum > 0 ? countNum : '🚀 START!'}
             </div>
             <p style="color: var(--text-muted); font-size: 0.95rem;">마음의 준비를 하세요!</p>

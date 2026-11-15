@@ -1,0 +1,8 @@
+# 계정/설정 및 빌드 임시 파일
+node_modules
+.DS_Store
+*.log
+.env
+_node_modules_del
+screenshot*.png
+screen*.png
