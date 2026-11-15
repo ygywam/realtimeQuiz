@@ -7344,7 +7344,7 @@
       }
     });
 
-    // 개인정보처리방침(도름스체크) 모달 연동
+    // 개인정보처리방침 모달 연동
     const privacyModal = document.getElementById('privacy-policy-modal');
     const openPrivacyModal = () => privacyModal?.classList.remove('hidden');
     const closePrivacyModal = () => privacyModal?.classList.add('hidden');

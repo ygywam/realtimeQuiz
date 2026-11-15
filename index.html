@@ -9,15 +9,21 @@
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
   <link rel="stylesheet" href="./src/assets/style.css">
   <link rel="stylesheet" href="./style.css">
-  <style>
-@font-face {
-  font-family: 'Cafe24Surround';
-  src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2105_2@1.0/Cafe24Ssurround.woff') format('woff');
-  font-weight: normal;
-  font-display: swap;
-}
 
+  <!-- Google Fonts: 주아체, 고운돋움, 개구체 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&display=swap" rel="stylesheet">
+
+  <style>
 :root {
+  --font-heading: 'Jua', sans-serif;
+  --font-body: 'Gowun Dodum', sans-serif;
+  --font-accent: 'Gaegu', sans-serif;
+  --font-family: var(--font-body);
+
   --color-bg: #090d16;
   --color-surface: #0f172a;
   --color-text: #f8fafc;
@@ -47,17 +53,31 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  font-family: 'Cafe24Surround', -apple-system, BlinkMacSystemFont, "Pretendard", "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-body);
   -webkit-tap-highlight-color: transparent;
 }
 
 body {
+  font-family: var(--font-body);
+  line-height: 1.72;
   background-color: var(--bg-dark);
   color: var(--text-main);
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  line-height: 1.5;
+}
+
+h1, h2, h3 {
+  font-family: var(--font-heading);
+  font-weight: 400;
+}
+
+.accent {
+  font-family: var(--font-accent);
+}
+
+button, input, select, textarea {
+  font-family: inherit;
 }
 
 #app {
@@ -1295,7 +1315,7 @@ body.theme-woodlock h1, body.theme-woodlock h2, body.theme-woodlock h3 {
       <nav class="hwf-col" aria-label="Legal & Privacy">
         <h3>Legal & Privacy</h3>
         <ul>
-          <li><button type="button" id="hwf-btn-privacy">개인정보처리방침 (도름스체크)</button></li>
+          <li><button type="button" id="hwf-btn-privacy">개인정보처리방침</button></li>
           <li><button type="button" id="hwf-btn-licenses">오픈소스 및 저작권 표기</button></li>
         </ul>
       </nav>
@@ -1388,102 +1408,50 @@ body.theme-woodlock h1, body.theme-woodlock h2, body.theme-woodlock h3 {
     </div>
   </div>
 
-  <!-- 3. 개인정보처리방침 모달 (도름스체크 Dorms Check 기준 철저 준수) -->
+  <!-- 3. 개인정보처리방침 모달 -->
   <div id="privacy-policy-modal" class="modal-overlay hidden">
-    <div class="modal-box" style="max-width: 760px; text-align: left; max-height: 85vh; overflow-y: auto;">
+    <div class="modal-box" style="max-width: 640px; text-align: left; max-height: 85vh; overflow-y: auto;">
       <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 16px;">
         <h3 style="margin: 0; color: #38bdf8; font-size: 1.35rem; display: flex; align-items: center; gap: 8px;">
-          🛡️ 개인정보처리방침 <span style="font-size: 0.85rem; background: #0284c7; color: #fff; padding: 2px 8px; border-radius: 9999px; font-weight: normal;">도름스체크 Dorms Check 기준 준수</span>
+          🛡️ 개인정보처리방침
         </h3>
         <button id="btn-close-privacy-top" class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.85rem;">✕ 닫기</button>
       </div>
 
-      <!-- 도름스체크 6대 안심 보증 요약 -->
-      <div style="background: rgba(14, 165, 233, 0.08); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 12px; padding: 16px; margin-bottom: 20px;">
-        <h4 style="margin: 0 0 10px 0; color: #38bdf8; font-size: 1rem; display: flex; align-items: center; gap: 6px;">
-          ✅ 교실·기숙사 디지털 교육도구 심의(도름스체크) 6대 핵심 보증
-        </h4>
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; font-size: 0.84rem; color: #cbd5e1;">
-          <div style="background: rgba(15, 23, 42, 0.6); padding: 8px 12px; border-radius: 8px; border-left: 3px solid #10b981;">
-            <strong style="color: #34d399;">① 개인식별정보(PII) 0건</strong><br>
-            이름·학번·연락처 등 민감정보 일체 요구 및 수집 없음
-          </div>
-          <div style="background: rgba(15, 23, 42, 0.6); padding: 8px 12px; border-radius: 8px; border-left: 3px solid #38bdf8;">
-            <strong style="color: #38bdf8;">② 1회성 휘발성 세션</strong><br>
-            임의 PIN 코드 및 12종 가상 동물 아바타만 임시 활용
-          </div>
-          <div style="background: rgba(15, 23, 42, 0.6); padding: 8px 12px; border-radius: 8px; border-left: 3px solid #f59e0b;">
-            <strong style="color: #fbbf24;">③ 3일 자동 만료 파기</strong><br>
-            로컬 브라우저 캐시 3일 후 자동 소멸, 영구 보존 0%
-          </div>
-          <div style="background: rgba(15, 23, 42, 0.6); padding: 8px 12px; border-radius: 8px; border-left: 3px solid #ec4899;">
-            <strong style="color: #f472b6;">④ 상업 광고·추적기 0건</strong><br>
-            GA·픽셀·행동분석 트래커 전면 배제, 교육 목적 순수성
-          </div>
-          <div style="background: rgba(15, 23, 42, 0.6); padding: 8px 12px; border-radius: 8px; border-left: 3px solid #a855f7;">
-            <strong style="color: #c084fc;">⑤ 학내망 전송 구간 암호화</strong><br>
-            HTTPS/WSS 보안 채널로 패킷 도청 및 위변조 원천 방지
-          </div>
-          <div style="background: rgba(15, 23, 42, 0.6); padding: 8px 12px; border-radius: 8px; border-left: 3px solid #06b6d4;">
-            <strong style="color: #22d3ee;">⑥ 교사 전권 즉시 폐기</strong><br>
-            수업 종료 시 클라우드 실시간 데이터를 즉시 비우기 지원
-          </div>
-        </div>
-      </div>
-
-      <!-- 상세 조항 전문 -->
-      <div style="font-size: 0.88rem; line-height: 1.65; color: #cbd5e1; display: flex; flex-direction: column; gap: 14px;">
+      <div style="font-size: 0.92rem; line-height: 1.72; color: #cbd5e1; display: flex; flex-direction: column; gap: 14px;">
         <div>
-          <h5 style="margin: 0 0 4px 0; color: #f8fafc; font-size: 0.95rem;">제1조 (개인정보의 처리 목적)</h5>
+          <h4 style="margin: 0 0 4px 0; color: #f8fafc; font-size: 0.98rem;">제1조 (목적)</h4>
           <p style="margin: 0;">
-            본 '클래스 라이브 퀴즈(Class Live Quiz)'는 학교 현장 수업 및 교육 활동에서의 실시간 참여형 퀴즈, 형성평가, 선착순 게임 진행만을 목적으로 운영되며, 영리 목적의 데이터 수집이나 마케팅 행위를 절대 수행하지 않습니다.
+            본 '클래스 라이브 퀴즈(Class Live Quiz)'는 학교 수업에서의 실시간 참여형 퀴즈 및 학습 활동 진행을 위해 제공되는 교육용 도구입니다.
           </p>
         </div>
 
         <div>
-          <h5 style="margin: 0 0 4px 0; color: #f8fafc; font-size: 0.95rem;">제2조 (처리하는 개인정보 항목 — 수집 항목 0건)</h5>
+          <h4 style="margin: 0 0 4px 0; color: #f8fafc; font-size: 0.98rem;">제2조 (개인정보 수집 없음)</h4>
           <p style="margin: 0;">
-            1. 본 서비스는 학생 및 교사의 <strong>실명, 주민등록번호, 학번, 반/번호, 생년월일, 성별, 전화번호, 이메일, 거주지 등 어떠한 개인식별정보(PII)도 입력받거나 수집·저장하지 않습니다.</strong><br>
-            2. 학생 참여 시 사용되는 동물 아바타(12종)와 닉네임은 수업 1회성 식별을 위한 임의 표식이며, 특정 개인을 식별할 수 없는 익명 상태로만 처리됩니다.
+            본 서비스는 학생 및 교사의 <strong>실명, 학번, 연락처, 이메일 등 어떠한 개인정보도 수집·저장하지 않습니다.</strong> 퀴즈 참여 시 사용되는 동물 아바타와 닉네임은 수업 진행을 위한 1회성 임의 표식입니다.
           </p>
         </div>
 
         <div>
-          <h5 style="margin: 0 0 4px 0; color: #f8fafc; font-size: 0.95rem;">제3조 (개인정보의 처리 및 보유기간 — 3일 자동 파기)</h5>
+          <h4 style="margin: 0 0 4px 0; color: #f8fafc; font-size: 0.98rem;">제3조 (데이터 보존 및 파기)</h4>
           <p style="margin: 0;">
-            1. 퀴즈 진행 중 발생하는 실시간 응답과 점수는 수업 종료와 함께 즉시 휘발되며 서버에 영구 보존되지 않습니다.<br>
-            2. 사용자 브라우저의 로컬 저장소(localStorage)에 보관되는 퀴즈 제작 및 세션 캐시 데이터는 생성일로부터 <strong>최대 3일 경과 시 자동 파기(Auto-Purge)</strong>되도록 프로그램되어 있습니다.
+            퀴즈 진행 중 발생하는 응답 데이터는 수업 종료 시 즉시 파기되며, 브라우저에 임시 저장된 캐시 데이터는 최대 3일 후 자동 삭제됩니다.
           </p>
         </div>
 
         <div>
-          <h5 style="margin: 0 0 4px 0; color: #f8fafc; font-size: 0.95rem;">제4조 (개인정보의 제3자 제공 및 위탁 금지)</h5>
+          <h4 style="margin: 0 0 4px 0; color: #f8fafc; font-size: 0.98rem;">제4조 (제3자 제공 및 추적기 배제)</h4>
           <p style="margin: 0;">
-            본 서비스는 수집된 어떠한 수업 데이터도 제3자(광고업체, 데이터 브로커, 외부 서비스 등)에게 유상 또는 무상으로 제공하거나 위탁하지 않습니다.
+            이용자의 데이터를 제3자에게 제공하거나 위탁하지 않으며, 상업적 광고나 사용자 행동 분석 추적기(쿠키)를 일절 사용하지 않습니다.
           </p>
         </div>
 
         <div>
-          <h5 style="margin: 0 0 4px 0; color: #f8fafc; font-size: 0.95rem;">제5조 (서드파티 트래커 및 쿠키 정책)</h5>
+          <h4 style="margin: 0 0 4px 0; color: #f8fafc; font-size: 0.98rem;">제5조 (관리자 정보)</h4>
           <p style="margin: 0;">
-            본 웹 애플리케이션은 학생의 웹 서핑 행동 패턴을 분석하는 구글 애널리틱스(GA), 페이스북 픽셀, 추적용 상업 쿠키(Tracking Cookies)를 전혀 포함하지 않습니다.
-          </p>
-        </div>
-
-        <div>
-          <h5 style="margin: 0 0 4px 0; color: #f8fafc; font-size: 0.95rem;">제6조 (보안 조치 및 학내망 가이드라인)</h5>
-          <p style="margin: 0;">
-            1. 모든 데이터 전송은 암호화된 HTTPS 및 TLS 웹소켓 프로토콜을 통과하여 학내 공용 무선망에서도 안전합니다.<br>
-            2. 교육청 및 학교 정보보안 지침(교육기본법, 개인정보보호법 제3조 및 제16조)과 기숙사·학급 도구 심의 가이드라인(도름스체크)을 철저히 준수합니다.
-          </p>
-        </div>
-
-        <div>
-          <h5 style="margin: 0 0 4px 0; color: #f8fafc; font-size: 0.95rem;">제7조 (개인정보 관리 및 개발자 정보)</h5>
-          <p style="margin: 0;">
-            • 개발 및 개인정보 보호책임자: 서울외국어고등학교 교사 조용희 (기록조율사)<br>
-            • 문의 채널: Instagram @record_tuner<br>
-            • 시행 일자: 2026년 3월 1일 (최신 개정: 2026년 11월 15일)
+            • 개발 및 관리: 서울외국어고등학교 조용희<br>
+            • 문의: Instagram @record_tuner
           </p>
         </div>
       </div>
@@ -1523,9 +1491,11 @@ body.theme-woodlock h1, body.theme-woodlock h2, body.theme-woodlock h3 {
             🔤 2. 서체 및 타이포그래피 (Typography & Fonts)
           </h4>
           <ul style="margin: 0; padding-left: 20px; line-height: 1.6;">
-            <li><strong>카페24 써라운드체 (Cafe24Surround)</strong>: 제공 카페24(주) / 상업적 무료 이용 및 웹 임베딩 허용 오픈 라이선스</li>
+            <li><strong>주아체 (Jua)</strong>: 제공 (주)우아한형제들 / SIL Open Font License 1.1 (제목 및 헤딩)</li>
+            <li><strong>고운돋움 (Gowun Dodum)</strong>: 제작 양희재 / SIL Open Font License 1.1 (본문 및 일반 텍스트)</li>
+            <li><strong>개구체 (Gaegu)</strong>: 제작 JIKJI SOFT / SIL Open Font License 1.1 (포인트 및 액센트)</li>
             <li><strong>JetBrains Mono</strong>: 제공 JetBrains s.r.o. / SIL Open Font License 1.1</li>
-            <li><strong>Inter / Inter Tight Variable</strong>: 제작 Rasmus Andersson / SIL Open Font License 1.1</li>
+            <li><strong>Inter / Inter Tight</strong>: 제작 Rasmus Andersson / SIL Open Font License 1.1</li>
           </ul>
         </div>
 

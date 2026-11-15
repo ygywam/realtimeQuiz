@@ -1,11 +1,9 @@
-@font-face {
-  font-family: 'Cafe24Surround';
-  src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2105_2@1.0/Cafe24Ssurround.woff') format('woff');
-  font-weight: normal;
-  font-display: swap;
-}
-
 :root {
+  --font-heading: 'Jua', sans-serif;
+  --font-body: 'Gowun Dodum', sans-serif;
+  --font-accent: 'Gaegu', sans-serif;
+  --font-family: var(--font-body);
+
   --color-bg: #090d16;
   --color-surface: #0f172a;
   --color-text: #f8fafc;
@@ -35,17 +33,31 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  font-family: 'Cafe24Surround', -apple-system, BlinkMacSystemFont, "Pretendard", "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-body);
   -webkit-tap-highlight-color: transparent;
 }
 
 body {
+  font-family: var(--font-body);
+  line-height: 1.72;
   background-color: var(--bg-dark);
   color: var(--text-main);
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  line-height: 1.5;
+}
+
+h1, h2, h3 {
+  font-family: var(--font-heading);
+  font-weight: 400;
+}
+
+.accent {
+  font-family: var(--font-accent);
+}
+
+button, input, select, textarea {
+  font-family: inherit;
 }
 
 #app {
