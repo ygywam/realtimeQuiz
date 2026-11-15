@@ -7344,6 +7344,28 @@
       }
     });
 
+    // 개인정보처리방침(도름스체크) 모달 연동
+    const privacyModal = document.getElementById('privacy-policy-modal');
+    const openPrivacyModal = () => privacyModal?.classList.remove('hidden');
+    const closePrivacyModal = () => privacyModal?.classList.add('hidden');
+    document.getElementById('hwf-btn-privacy')?.addEventListener('click', openPrivacyModal);
+    document.getElementById('btn-close-privacy-top')?.addEventListener('click', closePrivacyModal);
+    document.getElementById('btn-close-privacy-bottom')?.addEventListener('click', closePrivacyModal);
+    privacyModal?.addEventListener('click', (e) => {
+      if (e.target === privacyModal) closePrivacyModal();
+    });
+
+    // 오픈소스 라이선스 & 레퍼런스 저작권 표기 모달 연동
+    const licenseModal = document.getElementById('license-info-modal');
+    const openLicenseModal = () => licenseModal?.classList.remove('hidden');
+    const closeLicenseModal = () => licenseModal?.classList.add('hidden');
+    document.getElementById('hwf-btn-licenses')?.addEventListener('click', openLicenseModal);
+    document.getElementById('btn-close-licenses-top')?.addEventListener('click', closeLicenseModal);
+    document.getElementById('btn-close-licenses-bottom')?.addEventListener('click', closeLicenseModal);
+    licenseModal?.addEventListener('click', (e) => {
+      if (e.target === licenseModal) closeLicenseModal();
+    });
+
     // 레퍼런스 규격 하프톤 도트 워드마크 캔버스 엔진
     const wordmark = 'Class Live Quiz';
     const crop = 0.2;
