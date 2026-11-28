@@ -1247,6 +1247,15 @@ body.theme-woodlock h1, body.theme-woodlock h2, body.theme-woodlock h3 {
   letter-spacing: 2px;
 }
 
+@keyframes doublePointsPulse {
+  0% { transform: scale(1); box-shadow: 0 0 20px rgba(239, 68, 68, 0.7); }
+  50% { transform: scale(1.06); box-shadow: 0 0 45px rgba(245, 158, 11, 0.95), 0 0 20px rgba(239, 68, 68, 0.8); }
+  100% { transform: scale(1); box-shadow: 0 0 20px rgba(239, 68, 68, 0.7); }
+}
+.double-points-banner-pulse {
+  animation: doublePointsPulse 1.2s infinite ease-in-out;
+}
+
 /* BGM 볼륨 조절 슬라이더 팝오버 */
 .bgm-control-wrapper {
   position: relative;

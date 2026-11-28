@@ -94,28 +94,52 @@
       try {
         const now = this.ctx.currentTime;
         if (count > 0) {
-          const osc = this.ctx.createOscillator();
+          // 3, 2, 1 카운트다운 삑! 삑! 삑! 명확한 아케이드 비프 톤
+          const freq = count === 1 ? 1174.66 : (count === 2 ? 987.77 : 880);
+          const osc1 = this.ctx.createOscillator();
+          const osc2 = this.ctx.createOscillator();
           const gain = this.ctx.createGain();
-          osc.type = 'sine';
-          osc.frequency.value = count === 1 ? 987.77 : (count === 2 ? 880 : 783.99);
-          gain.gain.setValueAtTime(0.06, now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-          osc.connect(gain);
+
+          osc1.type = 'triangle';
+          osc1.frequency.setValueAtTime(freq, now);
+          osc2.type = 'sine';
+          osc2.frequency.setValueAtTime(freq, now);
+
+          gain.gain.setValueAtTime(0.14, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+          osc1.connect(gain);
+          osc2.connect(gain);
           gain.connect(this.ctx.destination);
-          osc.start(now);
-          osc.stop(now + 0.12);
+
+          osc1.start(now);
+          osc2.start(now);
+          osc1.stop(now + 0.16);
+          osc2.stop(now + 0.16);
         } else {
-          [523.25, 659.25, 783.99, 1046.50].forEach((freq) => {
+          // 0 카운트다운 START! 출발 롱 비프 삐---익! + 화려한 시작 화음
+          const longOsc = this.ctx.createOscillator();
+          const longGain = this.ctx.createGain();
+          longOsc.type = 'square';
+          longOsc.frequency.setValueAtTime(1760, now);
+          longGain.gain.setValueAtTime(0.12, now);
+          longGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+          longOsc.connect(longGain);
+          longGain.connect(this.ctx.destination);
+          longOsc.start(now);
+          longOsc.stop(now + 0.38);
+
+          [523.25, 659.25, 783.99, 1046.50, 1318.51].forEach((f, idx) => {
             const o = this.ctx.createOscillator();
             const g = this.ctx.createGain();
             o.type = 'triangle';
-            o.frequency.value = freq;
-            g.gain.setValueAtTime(0.075, now);
-            g.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+            o.frequency.setValueAtTime(f, now + idx * 0.04);
+            g.gain.setValueAtTime(0.1, now + idx * 0.04);
+            g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.04 + 0.32);
             o.connect(g);
             g.connect(this.ctx.destination);
-            o.start(now);
-            o.stop(now + 0.35);
+            o.start(now + idx * 0.04);
+            o.stop(now + idx * 0.04 + 0.32);
           });
         }
       } catch (e) {}
@@ -981,13 +1005,41 @@
     }
   }
 
+  async function updateQuestionResponses(roomId, qIndex, responsesMap) {
+    // 로컬 즉시 동기화
+    const current = getLocalRoom(roomId) || { meta: {}, questions: [], participants: {}, responses: {} };
+    if (!current.responses) current.responses = {};
+    current.responses[qIndex] = responsesMap;
+    saveLocalRoom(roomId, current);
+
+    if (state.roomId === roomId && state.roomData) {
+      if (!state.roomData.responses) state.roomData.responses = {};
+      state.roomData.responses[qIndex] = responsesMap;
+    }
+
+    if (db) {
+      try {
+        await db.ref(`rooms/${roomId}/responses/${qIndex}`).set(responsesMap);
+      } catch (e) {
+        await putFirebaseRest(`rooms/${roomId}/responses/${qIndex}`, responsesMap);
+      }
+    } else {
+      await putFirebaseRest(`rooms/${roomId}/responses/${qIndex}`, responsesMap);
+    }
+  }
+
   function calculateScore(timeLimitSeconds, elapsedSeconds, isDoublePoints = false) {
-    const basePoints = 1000;
-    if (timeLimitSeconds <= 0) return basePoints * (isDoublePoints ? 2 : 1);
-    const speedRatio = Math.max(0, (timeLimitSeconds - elapsedSeconds) / timeLimitSeconds);
-    const speedBonus = Math.round(speedRatio * 1000);
-    const total = basePoints + speedBonus;
-    return isDoublePoints ? total * 2 : total;
+    const limit = Number(timeLimitSeconds) > 0 ? Number(timeLimitSeconds) : 20;
+    const elapsed = Math.max(0, Number(elapsedSeconds) || 0);
+
+    // 출제되자마자(0초) 맞히면 최대 1000점!
+    // 제한시간(기본 20초) 동안 1000점부터 선형으로 점수 차감
+    // 시간 내에 정답을 맞힌 경우 최소 100점 보장
+    const remainingRatio = Math.max(0, (limit - elapsed) / limit);
+    const score = Math.max(100, Math.round(100 + remainingRatio * 900));
+
+    // 점수 2배 문항인 경우 2배 적용 (최대 2,000점, 최소 200점)
+    return isDoublePoints ? score * 2 : score;
   }
 
   let countdownTimer = null;
@@ -1064,14 +1116,21 @@
           isCorrect = (userText === targetText);
         }
 
+        resp.isCorrect = isCorrect;
         if (isCorrect) {
-          const elapsedSec = (resp.submittedAt - timerStartedAt) / 1000;
+          const elapsedSec = Math.max(0.1, Number(((resp.submittedAt - timerStartedAt) / 1000).toFixed(1)));
           const earned = calculateScore(question.timeLimit || 20, elapsedSec, question.isDoublePoints);
+          resp.earnedScore = earned;
+          resp.elapsedSec = elapsedSec;
           updatedScores[sid] = (updatedScores[sid] || 0) + earned;
+        } else {
+          resp.earnedScore = 0;
+          resp.elapsedSec = Math.max(0.1, Number(((resp.submittedAt - timerStartedAt) / 1000).toFixed(1)));
         }
       });
 
       await updateParticipantScores(roomId, updatedScores);
+      await updateQuestionResponses(roomId, qIndex, responses);
     }
 
     await updateRoomMeta(roomId, { status: 'SHOW_ANSWER' });
@@ -3320,12 +3379,34 @@
             badge.classList.remove('pulse-active');
             void badge.offsetWidth;
             badge.classList.add('pulse-active');
+            AudioEngine.playCountdownTick(countNum);
           }
         }
         return;
       }
+      AudioEngine.playCountdownTick(countNum);
       container.innerHTML = `
         <div class="quiz-display-container countdown-display-wrapper" id="countdown-display-wrapper" data-qindex="${qIndex}" style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 70vh; text-align: center;">
+          ${currentQ.isDoublePoints ? `
+            <div class="double-points-banner-pulse" style="
+              background: linear-gradient(135deg, #ef4444 0%, #f59e0b 50%, #dc2626 100%);
+              color: #ffffff;
+              font-size: clamp(1.8rem, 3.2vw, 2.7rem);
+              font-weight: 900;
+              padding: 14px 40px;
+              border-radius: 9999px;
+              box-shadow: 0 0 45px rgba(239, 68, 68, 0.85), inset 0 2px 4px rgba(255,255,255,0.4);
+              margin-bottom: 24px;
+              display: inline-flex;
+              align-items: center;
+              gap: 12px;
+              letter-spacing: -0.01em;
+              text-shadow: 0 2px 8px rgba(0,0,0,0.5);
+              border: 3px solid #fef08a;
+            ">
+              🔥 ⚡ 이번 문제 점수 2배 찬스! (최대 2,000점) ⚡ 🔥
+            </div>
+          ` : ''}
           <div style="font-size: 1.6rem; color: #38bdf8; font-weight: bold; margin-bottom: 16px;">
             Q${qIndex + 1} / ${questions.length} 문제 카운트다운!
           </div>
@@ -3449,7 +3530,12 @@
             ${status === 'PLAYING' ? `<button class="btn btn-danger" id="btn-force-finish">${isUnlimited ? '⏹️ 응답 마감 및 의견 공유' : '⏹️ 응답 마감 및 정답 공개'}</button>` : ''}
             ${status === 'SHOW_ANSWER' ? `
               ${isScoringQ ? `
-                <button class="btn btn-secondary" id="btn-show-ranking" style="font-weight: bold; font-size: 1.1rem; padding: 12px 24px;">📊 중간 순위 보기 (1~5위)</button>
+                <button class="btn btn-secondary" id="btn-show-ranking" style="font-weight: bold; font-size: 1.1rem; padding: 12px 24px; background: linear-gradient(135deg, #0284c7, #2563eb); border: none; color: #fff;">⚡ 이번 문제 득점 순위 보기 (스피드 Top 5)</button>
+                ${isLastQ ? `
+                  <button class="btn btn-primary" id="btn-next-question-host" style="font-weight: bold; font-size: 1.15rem; padding: 12px 28px; background: linear-gradient(135deg, #f59e0b, #d97706); border: none; box-shadow: 0 4px 15px rgba(245, 158, 11, 0.4);">🏆 최종 퀴즈 시상식 결과 보기 (1~3위 발표)</button>
+                ` : `
+                  <button class="btn btn-primary" id="btn-next-question-host" style="font-weight: bold; font-size: 1.1rem; padding: 12px 24px;">➡️ 다음 문제로 이동 (Q${qIndex + 2})</button>
+                `}
               ` : `
                 ${isLastQ ? `
                   <button class="btn btn-primary" id="btn-next-question-host" style="font-weight: bold; font-size: 1.1rem; padding: 12px 24px;">${hasAnyScoring ? '🏆 최종 시상식 결과 보기' : '🏁 의견 수렴 완료'}</button>
@@ -3581,35 +3667,101 @@
     const meta = roomData.meta || {};
     const qIndex = meta.currentQuestionIndex || 0;
     const questions = roomData.questions || [];
+    const currentQ = questions[qIndex] || {};
     const isLastQ = qIndex + 1 >= questions.length;
+    const participants = roomData.participants || {};
+    const responses = (roomData.responses && roomData.responses[qIndex]) || {};
 
-    const participants = Object.values(roomData.participants || {});
-    participants.sort((a, b) => (b.score || 0) - (a.score || 0));
-    const top5 = participants.slice(0, 5);
+    // 이번 문제의 정답자들을 선별하고, earnedScore(가장 빠른 정답자) 내림차순 정렬
+    const correctList = [];
+    Object.keys(responses).forEach(sid => {
+      const resp = responses[sid];
+      if (resp && resp.isCorrect) {
+        const p = participants[sid] || { nickname: resp.nickname || '참가자', avatar: resp.avatar || '🐶' };
+        correctList.push({
+          sid,
+          nickname: p.nickname || resp.nickname || '참가자',
+          avatar: p.avatar || resp.avatar || '🐶',
+          earnedScore: resp.earnedScore || 0,
+          elapsedSec: resp.elapsedSec || 0
+        });
+      }
+    });
+
+    correctList.sort((a, b) => (b.earnedScore || 0) - (a.earnedScore || 0));
+    const topCorrect = correctList.slice(0, 5);
 
     container.innerHTML = `
       <div class="quiz-display-container" id="intermediate-ranking-card" data-qindex="${qIndex}">
         <div class="leaderboard-container">
-          <h1 class="leaderboard-title">📊 중간 점수 순위 (Top 5)</h1>
-          <p style="text-align: center; color: var(--text-muted); margin-bottom: 20px; font-size: 1.1rem;">
-            Q${qIndex + 1} / ${questions.length} 문제 진행 상황
-          </p>
-          ${top5.map((p, rank) => `
-            <div class="leaderboard-row ${rank === 0 ? 'rank-1' : ''}">
-              <div style="display: flex; align-items: center; gap: 16px;">
-                <div class="rank-badge">${rank === 0 ? '🥇' : rank === 1 ? '🥈' : rank === 2 ? '🥉' : rank + 1}</div>
-                ${renderAvatarBadgeHtml(p.avatar || '🐶', 32, 'margin-right: 8px;')}
-                <span>${escapeHtml(p.nickname)}</span>
-              </div>
-              <span style="color: var(--primary); font-weight: 900; font-size: 1.2rem;">${p.score || 0}점</span>
+          ${currentQ.isDoublePoints ? `
+            <div style="text-align: center; margin-bottom: 14px;">
+              <span class="double-points-banner-pulse" style="
+                background: linear-gradient(135deg, #ef4444, #f59e0b);
+                color: #ffffff;
+                font-size: 1.15rem;
+                font-weight: 900;
+                padding: 6px 22px;
+                border-radius: 9999px;
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
+                box-shadow: 0 0 20px rgba(239, 68, 68, 0.7);
+                border: 2px solid #fef08a;
+              ">
+                🔥 ⚡ 점수 2배 찬스 문항 (최대 2,000점) ⚡ 🔥
+              </span>
             </div>
-          `).join('')}
-          <div style="display: flex; justify-content: center; gap: 16px; margin-top: 30px; flex-wrap: wrap;">
-            <button class="btn btn-secondary" id="btn-back-to-answer" style="font-size: 1.1rem; padding: 12px 24px;">🔙 문제 정답 화면으로 돌아가기</button>
+          ` : ''}
+          <h1 class="leaderboard-title" style="display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 2.2rem;">
+            ⚡ Q${qIndex + 1} 이번 문제 득점 순위 (스피드 Top 5)
+          </h1>
+          <p style="text-align: center; color: var(--text-muted); margin-bottom: 24px; font-size: 1.1rem;">
+            문제가 출제된 후 가장 빠르게 정답을 맞힌 순서대로 점수를 획득했습니다! (정답자 총 ${correctList.length}명)
+          </p>
+
+          ${topCorrect.length > 0 ? `
+            <div style="display: flex; flex-direction: column; gap: 10px;">
+              ${topCorrect.map((p, rank) => `
+                <div class="leaderboard-row ${rank === 0 ? 'rank-1' : ''}" style="display: flex; justify-content: space-between; align-items: center; padding: 14px 20px;">
+                  <div style="display: flex; align-items: center; gap: 16px;">
+                    <div class="rank-badge" style="font-size: 1.4rem; min-width: 38px;">${rank === 0 ? '🥇' : rank === 1 ? '🥈' : rank === 2 ? '🥉' : rank + 1}</div>
+                    ${renderAvatarBadgeHtml(p.avatar || '🐶', 36, 'margin-right: 4px;')}
+                    <div style="display: flex; flex-direction: column; text-align: left;">
+                      <span style="font-size: 1.15rem; font-weight: bold; color: #ffffff;">${escapeHtml(p.nickname)}</span>
+                      <span style="font-size: 0.85rem; color: #38bdf8;">⏱️ ${p.elapsedSec > 0 ? `${p.elapsedSec}초 만에 정답!` : '스피드 정답!'}</span>
+                    </div>
+                  </div>
+                  <span style="color: #10b981; font-weight: 900; font-size: 1.35rem; text-shadow: 0 0 10px rgba(16, 185, 129, 0.4);">
+                    +${p.earnedScore}점
+                  </span>
+                </div>
+              `).join('')}
+            </div>
+          ` : `
+            <div style="background: rgba(239, 68, 68, 0.1); border: 1.5px dashed rgba(239, 68, 68, 0.4); border-radius: 14px; padding: 30px; text-align: center; margin: 20px 0;">
+              <div style="font-size: 3rem; margin-bottom: 10px;">😅</div>
+              <h3 style="font-size: 1.3rem; color: #f87171; font-weight: bold; margin-bottom: 6px;">아쉽게도 이번 문제를 맞힌 학생이 없습니다!</h3>
+              <p style="color: var(--text-muted); font-size: 0.95rem;">다음 문제에서 점수를 획득해 보세요.</p>
+            </div>
+          `}
+
+          <div style="background: rgba(56, 189, 248, 0.08); border: 1px dashed rgba(56, 189, 248, 0.35); border-radius: 12px; padding: 14px 20px; text-align: center; margin-top: 24px;">
+            <span style="color: #38bdf8; font-size: 0.95rem; font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 8px;">
+              🔒 전체 누적 합산 점수와 최종 순위(1~3위)는 퀴즈 맨 마지막 시상식에서 극적으로 공개됩니다!
+            </span>
+          </div>
+
+          <div style="display: flex; justify-content: center; gap: 16px; margin-top: 28px; flex-wrap: wrap;">
+            <button class="btn btn-secondary" id="btn-back-to-answer" style="font-size: 1.05rem; padding: 12px 22px;">🔙 정답 확인 화면</button>
             ${isLastQ ? `
-              <button class="btn btn-primary" id="btn-show-ceremony" style="font-size: 1.2rem; padding: 12px 32px;">🏆 최종 시상식 결과 보기</button>
+              <button class="btn btn-primary" id="btn-show-ceremony" style="font-size: 1.2rem; padding: 14px 36px; background: linear-gradient(135deg, #f59e0b, #d97706); font-weight: 900; box-shadow: 0 4px 15px rgba(245, 158, 11, 0.4);">
+                🏆 두구두구... 최종 퀴즈 시상식 보기! (1~3위 발표)
+              </button>
             ` : `
-              <button class="btn btn-primary" id="btn-next-question-rank" style="font-size: 1.2rem; padding: 12px 32px;">➡️ 다음 문제로 이동 (Q${qIndex + 2})</button>
+              <button class="btn btn-primary" id="btn-next-question-rank" style="font-size: 1.15rem; padding: 12px 30px; font-weight: bold;">
+                ➡️ 다음 문제로 이동 (Q${qIndex + 2})
+              </button>
             `}
           </div>
         </div>
@@ -6021,13 +6173,33 @@
             badge.classList.remove('pulse-active');
             void badge.offsetWidth;
             badge.classList.add('pulse-active');
+            AudioEngine.playCountdownTick(countNum);
           }
         }
         return;
       }
+      AudioEngine.playCountdownTick(countNum);
       container.innerHTML = `
         <div class="mobile-view" id="student-countdown-card" data-qindex="${qIndex}">
-          <div class="mobile-card" style="text-align: center; border-color: #f59e0b; padding: 40px 20px;">
+          <div class="mobile-card" style="text-align: center; border-color: #f59e0b; padding: 36px 20px;">
+            ${currentQ.isDoublePoints ? `
+              <div class="double-points-banner-pulse" style="
+                background: linear-gradient(135deg, #ef4444 0%, #f59e0b 100%);
+                color: #ffffff;
+                font-size: 1.15rem;
+                font-weight: 900;
+                padding: 8px 20px;
+                border-radius: 9999px;
+                box-shadow: 0 0 25px rgba(239, 68, 68, 0.75);
+                margin-bottom: 16px;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                border: 2px solid #fef08a;
+              ">
+                🔥 ⚡ 점수 2배 찬스! (최대 2,000점) ⚡ 🔥
+              </div>
+            ` : ''}
             <div style="font-size: 1.2rem; color: #38bdf8; font-weight: bold; margin-bottom: 10px;">Q${qIndex + 1} / ${questions.length} 문제 준비!</div>
             <h3 style="font-size: 1.35rem; color: #1e293b; margin-bottom: 16px; font-weight: 800;">${parseMath(currentQ.question || '')}</h3>
             <div id="student-countdown-badge" class="countdown-badge-pulse pulse-active" style="font-size: 5.5rem; font-weight: 900; color: #fbbf24; text-shadow: 0 0 30px rgba(251, 191, 36, 0.7); margin: 15px 0;">
@@ -6044,16 +6216,51 @@
       const existingRankCard = document.getElementById('student-ranking-card');
       if (existingRankCard && existingRankCard.dataset.qindex == qIndex) return;
 
-      const allP = Object.values(roomData.participants || {});
-      allP.sort((a, b) => (b.score || 0) - (a.score || 0));
-      const myRank = allP.findIndex(p => p.nickname === nickname) + 1;
+      const currentResponses = (roomData.responses && roomData.responses[qIndex]) || {};
+      const myResp = currentResponses[studentId];
+      const isCorrect = myResp?.isCorrect;
+      const earned = myResp?.earnedScore || 0;
+      const elapsed = myResp?.elapsedSec || 0;
+
+      // 이번 문제 정답자 중 내 스피드 순위 산출
+      const correctList = Object.entries(currentResponses)
+        .filter(([sid, r]) => r && r.isCorrect)
+        .map(([sid, r]) => ({ sid, earnedScore: r.earnedScore || 0 }))
+        .sort((a, b) => (b.earnedScore || 0) - (a.earnedScore || 0));
+      const thisQRank = correctList.findIndex(item => item.sid === studentId) + 1;
+
       container.innerHTML = `
         <div class="mobile-view" id="student-ranking-card" data-qindex="${qIndex}">
-          <div class="mobile-card" style="text-align: center; border-color: #f59e0b;">
-            <div style="font-size: 3.5rem; margin-bottom: 12px;">${avatar}</div>
-            <h2 style="font-size: 1.5rem; color: #fbbf24;">현재 ${myRank > 0 ? myRank + '위' : '순위 집계 중'} / 총 ${allP.length}명</h2>
-            <p style="font-size: 1.3rem; font-weight: bold; color: #38bdf8; margin-top: 8px;">총 점수: ${myParticipant.score || 0}점</p>
-            <p style="color: var(--text-muted); margin-top: 14px; font-size: 0.95rem;">선생님이 다음 문제를 시작할 때까지 대기해 주세요!</p>
+          <div class="mobile-card" style="text-align: center; border-color: ${isCorrect ? '#10b981' : '#f59e0b'}; padding: 30px 20px;">
+            <div style="font-size: 3.5rem; margin-bottom: 10px;">${isCorrect ? '🎉' : '😅'}</div>
+            ${isCorrect ? `
+              <h2 style="font-size: 1.55rem; color: #10b981; font-weight: 900; margin-bottom: 6px;">
+                이번 문제 정답! (+${earned}점 획득)
+              </h2>
+              ${currentQ.isDoublePoints ? `
+                <div style="color: #ef4444; font-weight: 900; font-size: 0.95rem; margin-bottom: 8px;">
+                  🔥 점수 2배 찬스 적용! (최대 2,000점)
+                </div>
+              ` : ''}
+              <p style="font-size: 1.25rem; font-weight: bold; color: #38bdf8; margin-top: 6px;">
+                ⚡ 이번 문제 스피드 ${thisQRank > 0 ? thisQRank + '위' : '순위 집계 중'} (${elapsed}초)
+              </p>
+            ` : `
+              <h2 style="font-size: 1.45rem; color: #ef4444; font-weight: 900; margin-bottom: 6px;">
+                이번 문제 미득점 (0점)
+              </h2>
+              <p style="color: var(--text-muted); font-size: 0.95rem; margin-top: 4px;">
+                다음 문제에서 더 빠르게 정답을 맞춰보세요!
+              </p>
+            `}
+            <div style="background: rgba(56, 189, 248, 0.08); border: 1px dashed rgba(56, 189, 248, 0.3); border-radius: 10px; padding: 12px; margin-top: 18px;">
+              <span style="font-size: 0.88rem; color: #38bdf8; font-weight: bold;">
+                🔒 전체 누적 점수 및 최종 우승자는 맨 마지막 시상식에서 공개됩니다!
+              </span>
+            </div>
+            <p style="color: var(--text-muted); margin-top: 14px; font-size: 0.9rem;">
+              선생님이 다음 문제를 시작할 때까지 대기해 주세요.
+            </p>
           </div>
         </div>
       `;

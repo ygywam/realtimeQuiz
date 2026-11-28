@@ -381,6 +381,15 @@ button, input, select, textarea {
   0% { transform: scale(1.25); opacity: 0.8; }
   100% { transform: scale(1); opacity: 1; }
 }
+
+@keyframes doublePointsPulse {
+  0% { transform: scale(1); box-shadow: 0 0 20px rgba(239, 68, 68, 0.7); }
+  50% { transform: scale(1.06); box-shadow: 0 0 45px rgba(245, 158, 11, 0.95), 0 0 20px rgba(239, 68, 68, 0.8); }
+  100% { transform: scale(1); box-shadow: 0 0 20px rgba(239, 68, 68, 0.7); }
+}
+.double-points-banner-pulse {
+  animation: doublePointsPulse 1.2s infinite ease-in-out;
+}
 .question-card {
   background: var(--card-dark);
   border-radius: var(--radius-lg);
