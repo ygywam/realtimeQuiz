@@ -318,6 +318,43 @@ button, input, select, textarea {
   100% { transform: scale(1); opacity: 1; }
 }
 
+/* 🎓 퀴즈 진행 모드 (대기실, 카운트다운, 퀴즈 출제, 중간 순위표, 최종 시상식, 선착순 레이스) - 푸터 완전 숨김 & 100% 전체화면 핏 */
+body.in-quiz-mode #hwf-footer {
+  display: none !important;
+}
+
+body.in-quiz-mode {
+  overflow-x: hidden;
+}
+
+body.in-quiz-mode #app {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+body.in-quiz-mode .quiz-display-container {
+  min-height: 100vh !important;
+  min-height: 100dvh !important;
+  box-sizing: border-box;
+  flex: 1;
+}
+
+body.in-quiz-mode .lobby-layout {
+  min-height: 100vh !important;
+  min-height: 100dvh !important;
+  box-sizing: border-box;
+  flex: 1;
+}
+
+body.in-quiz-mode .mobile-view {
+  min-height: 100vh !important;
+  min-height: 100dvh !important;
+  box-sizing: border-box;
+  flex: 1;
+}
+
 /* 퀴즈 대화면 (전자칠판 호스트 뷰) */
 .quiz-display-container {
   display: flex;

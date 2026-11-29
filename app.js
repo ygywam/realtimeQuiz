@@ -1451,6 +1451,18 @@
     });
   }
 
+  function setFooterVisibility(visible) {
+    const footer = document.getElementById('hwf-footer');
+    if (footer) {
+      footer.style.display = visible ? '' : 'none';
+    }
+    if (visible) {
+      document.body.classList.remove('in-quiz-mode');
+    } else {
+      document.body.classList.add('in-quiz-mode');
+    }
+  }
+
   function initRouter() {
     const app = document.getElementById('app');
     if (!app) return;
@@ -1467,12 +1479,15 @@
     initRealtimeEngine();
 
     if (roomId && role === 'student') {
+      setFooterVisibility(false);
       state.mode = 'student'; state.roomId = roomId; state.role = 'student';
       initStudentFlow(app);
     } else if (roomId && (role === 'display' || role === 'teacher')) {
+      setFooterVisibility(false);
       state.mode = role; state.roomId = roomId; state.role = role;
       initHostFlow(app, role === 'teacher');
     } else {
+      setFooterVisibility(true);
       renderHomeView(app);
     }
   }
@@ -1587,6 +1602,7 @@
   }
 
   function renderHomeView(app) {
+    setFooterVisibility(true);
     const isFbConnected = !state.isDemo;
     const localRooms = getMyLocalQuizRooms();
     app.innerHTML = `
@@ -2184,6 +2200,7 @@
   }
 
   function renderHostLobbyView(app, isTeacherControl) {
+    setFooterVisibility(false);
     const studentJoinUrl = getStudentJoinUrl(state.roomId);
     const isFileProtocol = !studentJoinUrl;
     const questions = state.roomData?.questions || [];
@@ -3359,6 +3376,7 @@
   let activeTimerQIndex = -1;
 
   function renderHostDisplayView(container, roomData, roomId, isTeacherControl = false) {
+    setFooterVisibility(false);
     const meta = roomData.meta || {};
     const status = meta.status || 'LOBBY';
     const qIndex = meta.currentQuestionIndex || 0;
@@ -3392,7 +3410,7 @@
       }
       AudioEngine.playCountdownTick(countNum);
       container.innerHTML = `
-        <div class="quiz-display-container countdown-display-wrapper" id="countdown-display-wrapper" data-qindex="${qIndex}" style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 70vh; text-align: center;">
+        <div class="quiz-display-container countdown-display-wrapper" id="countdown-display-wrapper" data-qindex="${qIndex}" style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; min-height: 100dvh; box-sizing: border-box; padding: clamp(20px, 4vh, 60px) 20px; text-align: center;">
           ${currentQ.isDoublePoints ? `
             <div class="double-points-banner-pulse" style="
               background: linear-gradient(135deg, #ef4444 0%, #f59e0b 50%, #dc2626 100%);
