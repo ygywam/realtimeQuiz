@@ -1131,6 +1131,12 @@
 
       await updateParticipantScores(roomId, updatedScores);
       await updateQuestionResponses(roomId, qIndex, responses);
+
+      // 🎯 점수가 있는 문제는 교사의 번거로운 선택 없이 기본으로 이번 문제 점수 순위(SHOW_RANKING)로 바로 연결!
+      if (question.isScoring !== false) {
+        await updateRoomMeta(roomId, { status: 'SHOW_RANKING' });
+        return;
+      }
     }
 
     await updateRoomMeta(roomId, { status: 'SHOW_ANSWER' });
@@ -3492,6 +3498,10 @@
         }
       }
     } else {
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+
       container.innerHTML = `
         <div class="quiz-display-container" id="host-display-card" data-qindex="${qIndex}" data-status="${status}">
           <div class="quiz-top-bar">
@@ -3520,22 +3530,17 @@
           </div>
           <div class="question-card">
             <h1 class="question-title">${parseMath(currentQ.question || '')}</h1>
-            ${currentQ.imageUrl ? `<div style="text-align: center; margin-top: 14px;"><img src="${currentQ.imageUrl}" style="max-height: 320px; max-width: 100%; border-radius: 12px; box-shadow: 0 8px 20px rgba(0,0,0,0.4);"></div>` : ''}
-            ${currentQ.isDoublePoints ? `<div style="color: #fbbf24; font-size: 1.2rem; font-weight: bold; margin-top: 10px;">⚡ 점수 2배 이벤트 문항!</div>` : ''}
+            ${currentQ.imageUrl ? `<div style="text-align: center; margin-top: 14px;"><img src="${currentQ.imageUrl}" style="max-height: 280px; max-width: 100%; border-radius: 12px; box-shadow: 0 8px 20px rgba(0,0,0,0.4);"></div>` : ''}
+            ${currentQ.isDoublePoints ? `<div style="color: #fbbf24; font-size: 1.15rem; font-weight: bold; margin-top: 8px;">⚡ 점수 2배 이벤트 문항!</div>` : ''}
           </div>
           <div id="display-main-content" style="flex: 1; display: flex; flex-direction: column;" data-resphash="${JSON.stringify(responses) + '_' + status + '_' + state.hideResults + '_' + state.showWrongWordcloud + '_' + state.showShortNicknames + '_' + (currentQ.chartStyle || '')}">
             ${renderQuestionContent(currentQ, responses, status, participants)}
           </div>
-          <div style="display: flex; justify-content: flex-end; gap: 16px; margin-top: 20px; flex-wrap: wrap;">
-            ${status === 'PLAYING' ? `<button class="btn btn-danger" id="btn-force-finish">${isUnlimited ? '⏹️ 응답 마감 및 의견 공유' : '⏹️ 응답 마감 및 정답 공개'}</button>` : ''}
+          <div style="display: flex; justify-content: flex-end; gap: 16px; margin-top: 16px; flex-wrap: wrap;">
+            ${status === 'PLAYING' ? `<button class="btn btn-danger" id="btn-force-finish">${isUnlimited ? '⏹️ 응답 마감 및 의견 공유' : '⏹️ 응답 마감 및 이번 문제 점수 공개'}</button>` : ''}
             ${status === 'SHOW_ANSWER' ? `
               ${isScoringQ ? `
-                <button class="btn btn-secondary" id="btn-show-ranking" style="font-weight: bold; font-size: 1.1rem; padding: 12px 24px; background: linear-gradient(135deg, #0284c7, #2563eb); border: none; color: #fff;">⚡ 이번 문제 득점 순위 보기 (스피드 Top 5)</button>
-                ${isLastQ ? `
-                  <button class="btn btn-primary" id="btn-next-question-host" style="font-weight: bold; font-size: 1.15rem; padding: 12px 28px; background: linear-gradient(135deg, #f59e0b, #d97706); border: none; box-shadow: 0 4px 15px rgba(245, 158, 11, 0.4);">🏆 최종 퀴즈 시상식 결과 보기 (1~3위 발표)</button>
-                ` : `
-                  <button class="btn btn-primary" id="btn-next-question-host" style="font-weight: bold; font-size: 1.1rem; padding: 12px 24px;">➡️ 다음 문제로 이동 (Q${qIndex + 2})</button>
-                `}
+                <button class="btn btn-primary" id="btn-show-ranking" style="font-weight: 900; font-size: 1.15rem; padding: 12px 28px; background: linear-gradient(135deg, #0284c7, #2563eb); border: none; color: #fff; cursor: pointer; box-shadow: 0 4px 14px rgba(2, 132, 199, 0.4);">⚡ 이번 문제 득점 순위 보기 (스피드 Top 5) ➡️</button>
               ` : `
                 ${isLastQ ? `
                   <button class="btn btn-primary" id="btn-next-question-host" style="font-weight: bold; font-size: 1.1rem; padding: 12px 24px;">${hasAnyScoring ? '🏆 최종 시상식 결과 보기' : '🏁 의견 수렴 완료'}</button>
@@ -3664,6 +3669,10 @@
   }
 
   function renderIntermediateLeaderboardView(container, roomData, roomId, isTeacherControl) {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+
     const meta = roomData.meta || {};
     const qIndex = meta.currentQuestionIndex || 0;
     const questions = roomData.questions || [];
@@ -3671,6 +3680,17 @@
     const isLastQ = qIndex + 1 >= questions.length;
     const participants = roomData.participants || {};
     const responses = (roomData.responses && roomData.responses[qIndex]) || {};
+
+    // 정답 요약 텍스트
+    let answerSummaryText = '';
+    if (currentQ.type === 'ox') {
+      answerSummaryText = (currentQ.correctAnswer === 0 ? '⭕ O (참)' : '❌ X (거짓)');
+    } else if (currentQ.type === 'choice') {
+      const optText = (currentQ.options && currentQ.options[currentQ.correctAnswer]) || '';
+      answerSummaryText = `보기 ${Number(currentQ.correctAnswer) + 1}번: ${optText}`;
+    } else if (currentQ.type === 'short') {
+      answerSummaryText = currentQ.correctText || '';
+    }
 
     // 이번 문제의 정답자들을 선별하고, earnedScore(가장 빠른 정답자) 내림차순 정렬
     const correctList = [];
@@ -3694,8 +3714,13 @@
     container.innerHTML = `
       <div class="quiz-display-container" id="intermediate-ranking-card" data-qindex="${qIndex}">
         <div class="leaderboard-container">
-          ${currentQ.isDoublePoints ? `
-            <div style="text-align: center; margin-bottom: 14px;">
+          <div style="display: flex; justify-content: center; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap;">
+            ${answerSummaryText ? `
+              <span style="background: rgba(16, 185, 129, 0.18); border: 1.5px solid #10b981; color: #10b981; font-weight: 900; font-size: 1.15rem; padding: 6px 20px; border-radius: 12px; display: inline-flex; align-items: center; gap: 8px;">
+                🎉 Q${qIndex + 1} 정답: <strong>${escapeHtml(answerSummaryText)}</strong>
+              </span>
+            ` : ''}
+            ${currentQ.isDoublePoints ? `
               <span class="double-points-banner-pulse" style="
                 background: linear-gradient(135deg, #ef4444, #f59e0b);
                 color: #ffffff;
@@ -3711,13 +3736,14 @@
               ">
                 🔥 ⚡ 점수 2배 찬스 문항 (최대 2,000점) ⚡ 🔥
               </span>
-            </div>
-          ` : ''}
-          <h1 class="leaderboard-title" style="display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 2.2rem;">
-            ⚡ Q${qIndex + 1} 이번 문제 득점 순위 (스피드 Top 5)
+            ` : ''}
+          </div>
+
+          <h1 class="leaderboard-title" style="display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 2.2rem; margin-top: 4px;">
+            ⚡ 이번 문제 득점 순위 (스피드 Top 5)
           </h1>
-          <p style="text-align: center; color: var(--text-muted); margin-bottom: 24px; font-size: 1.1rem;">
-            문제가 출제된 후 가장 빠르게 정답을 맞힌 순서대로 점수를 획득했습니다! (정답자 총 ${correctList.length}명)
+          <p style="text-align: center; color: var(--text-muted); margin-bottom: 22px; font-size: 1.1rem;">
+            출제 즉시 가장 빠르게 정답을 맞힌 순서대로 점수를 획득했습니다! (정답자 총 ${correctList.length}명)
           </p>
 
           ${topCorrect.length > 0 ? `
@@ -3753,13 +3779,13 @@
           </div>
 
           <div style="display: flex; justify-content: center; gap: 16px; margin-top: 28px; flex-wrap: wrap;">
-            <button class="btn btn-secondary" id="btn-back-to-answer" style="font-size: 1.05rem; padding: 12px 22px;">🔙 정답 확인 화면</button>
+            <button class="btn btn-secondary" id="btn-back-to-answer" style="font-size: 1.05rem; padding: 12px 22px;">📊 학생 응답 분포 다시보기</button>
             ${isLastQ ? `
-              <button class="btn btn-primary" id="btn-show-ceremony" style="font-size: 1.2rem; padding: 14px 36px; background: linear-gradient(135deg, #f59e0b, #d97706); font-weight: 900; box-shadow: 0 4px 15px rgba(245, 158, 11, 0.4);">
+              <button class="btn btn-primary" id="btn-show-ceremony" style="font-size: 1.25rem; padding: 15px 38px; background: linear-gradient(135deg, #f59e0b, #d97706); font-weight: 900; box-shadow: 0 4px 15px rgba(245, 158, 11, 0.4); border: none; cursor: pointer;">
                 🏆 두구두구... 최종 퀴즈 시상식 보기! (1~3위 발표)
               </button>
             ` : `
-              <button class="btn btn-primary" id="btn-next-question-rank" style="font-size: 1.15rem; padding: 12px 30px; font-weight: bold;">
+              <button class="btn btn-primary" id="btn-next-question-rank" style="font-size: 1.2rem; padding: 14px 34px; font-weight: 900; cursor: pointer;">
                 ➡️ 다음 문제로 이동 (Q${qIndex + 2})
               </button>
             `}
@@ -4185,7 +4211,14 @@
   // ============================================================
   let playedFanfareStateKey = null;
 
-  function getCoinAllocation(rank, total) {
+  function getCoinAllocation(rank, total, winMode = 'first') {
+    if (winMode === 'all_clear') {
+      // 🏁 전원 완주 모드: 모든 구슬이 골인해야 완주되므로 1등이 1개, 꼴찌가 가장 많은 구슬(핸디캡)!
+      if (total <= 1) return 1;
+      const ratio = (rank - 1) / Math.max(1, total - 1);
+      return 1 + Math.round(ratio * 4); // 1등 1개 -> 꼴찌 최대 5개
+    }
+    // 선착순(first) 및 최후 생존자(last) 모드: 상위권에게 구슬 다수 지급
     if (rank === 1) return 5;
     if (rank === 2) return 4;
     if (rank === 3) return 3;
@@ -4193,17 +4226,17 @@
     return 1;
   }
 
-  function getCoinAllocationForParticipant(p, rankIdx, total) {
-    if (p && typeof p.coins === 'number' && p.coins > 0) {
+  function getCoinAllocationForParticipant(p, rankIdx, total, winMode = 'first') {
+    if (winMode !== 'all_clear' && p && typeof p.coins === 'number' && p.coins > 0) {
       return p.coins;
     }
-    return getCoinAllocation(rankIdx + 1, total);
+    return getCoinAllocation(rankIdx + 1, total, winMode);
   }
 
   function renderCoinRaceLobbyView(container, roomData, roomId, isTeacherControl) {
     const isStandalone = !!roomData.meta?.isStandaloneRace;
     const isMarble = roomData.meta?.raceType === 'marble';
-    const winMode = roomData.meta?.raceWinMode || 'first'; // 'first' (선착순 빠른 도착) | 'last' (꼴찌가 1등 - 최후 생존자)
+    const winMode = roomData.meta?.raceWinMode || 'first'; // 'first' (선착순 빠른 도착) | 'last' (꼴찌가 1등 - 최후 생존자) | 'all_clear' (전원 완주 모드 - 모든 구슬 골인)
     const raceTheme = roomData.meta?.raceTheme || 'dark'; // 'dark' | 'light'
     const isLight = raceTheme === 'light';
     const participants = Object.values(roomData.participants || {});
@@ -4215,6 +4248,19 @@
     const textMuted = isLight ? '#475569' : 'var(--text-muted)';
     const titleGrad = isMarble ? 'linear-gradient(135deg, #0284c7, #2563eb)' : 'linear-gradient(135deg, #ea580c, #d97706)';
 
+    let winModeBtnText = '🥇 [승리] 선착순 1등 (빠른 도착)';
+    let winModeBtnColor = '#f59e0b';
+    let winModeBtnBg = isLight ? '#fffbeb' : 'rgba(245, 158, 11, 0.15)';
+    if (winMode === 'last') {
+      winModeBtnText = '🛡️ [승리] 꼴찌가 1등 (최후 생존자)';
+      winModeBtnColor = '#10b981';
+      winModeBtnBg = isLight ? '#ecfdf5' : 'rgba(16, 185, 129, 0.15)';
+    } else if (winMode === 'all_clear') {
+      winModeBtnText = '🏁 [승리] 전원 완주 모드 (모든 구슬 골인!)';
+      winModeBtnColor = '#38bdf8';
+      winModeBtnBg = isLight ? '#f0f9ff' : 'rgba(56, 189, 248, 0.15)';
+    }
+
     container.innerHTML = `
       <div class="quiz-display-container" id="coin-race-lobby-card" data-racetype="${isMarble ? 'marble' : 'pinball'}" style="padding: 36px 30px; max-width: 1080px; margin: 0 auto; text-align: center; background: ${cardBg}; border: ${cardBorder}; border-radius: 24px; box-shadow: ${cardShadow};">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; flex-wrap: wrap; gap: 12px;">
@@ -4225,8 +4271,8 @@
             <button type="button" id="btn-toggle-race-type" class="btn btn-outline-sm" style="font-weight: 900; font-size: 0.9rem; color: #38bdf8; border-color: #38bdf8; background: ${isLight ? '#f0f9ff' : 'rgba(56, 189, 248, 0.15)'}; cursor: pointer; padding: 7px 14px; border-radius: 10px;">
               🔄 ${isMarble ? '🎰 핑퐁 낙하 모드로 전환' : '🔮 구슬 롤러코스터 모드로 전환'}
             </button>
-            <button type="button" id="btn-toggle-win-mode" class="btn btn-outline-sm" style="font-weight: 900; font-size: 0.9rem; color: ${winMode === 'last' ? '#10b981' : '#f59e0b'}; border-color: ${winMode === 'last' ? '#10b981' : '#f59e0b'}; background: ${isLight ? (winMode === 'last' ? '#ecfdf5' : '#fffbeb') : (winMode === 'last' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.15)')}; cursor: pointer; padding: 7px 14px; border-radius: 10px;">
-              ${winMode === 'last' ? '🛡️ [승리] 꼴찌가 1등 (최후 생존자)' : '🥇 [승리] 선착순 1등 (빠른 도착)'}
+            <button type="button" id="btn-toggle-win-mode" class="btn btn-outline-sm" style="font-weight: 900; font-size: 0.9rem; color: ${winModeBtnColor}; border-color: ${winModeBtnColor}; background: ${winModeBtnBg}; cursor: pointer; padding: 7px 14px; border-radius: 10px;">
+              ${winModeBtnText}
             </button>
             <button type="button" id="btn-toggle-race-theme" class="btn btn-outline-sm" style="font-weight: 900; font-size: 0.9rem; color: ${isLight ? '#d97706' : '#94a3b8'}; border-color: ${isLight ? '#f59e0b' : 'rgba(255,255,255,0.2)'}; background: ${isLight ? '#fffbeb' : 'rgba(255,255,255,0.08)'}; cursor: pointer; padding: 7px 14px; border-radius: 10px;">
               ${isLight ? '☀️ 밝은 테마' : '🌙 어두운 테마'}
@@ -4237,18 +4283,20 @@
 
         <p style="font-size: 1.15rem; color: ${textMuted}; margin-bottom: 30px; line-height: 1.6; font-weight: 600;">
           지정된 🪙 <strong>${isMarble ? '구슬 개수' : '코인 개수'}</strong>를 가지고 출발선에 집결했습니다!<br>
-          ${winMode === 'last' 
-            ? (isMarble 
-                ? '⚡ 굴곡 트랙과 역주행 방해물을 버티며 <strong>가장 늦게 도착하는 최후의 생존자</strong>가 1등 챔피언이 됩니다!' 
-                : '🏓 촘촘한 핀볼 장애물에 걸려 오래 버티며 <strong>가장 마지막에 떨어지는 최후의 생존자</strong>가 1등 챔피언이 됩니다!') 
-            : (isMarble 
-                ? '지그재그 롤러코스터 트랙과 역주행 범퍼를 뚫고 <strong>가장 먼저 도착선을 통과하는 우승자</strong>가 가려집니다!' 
-                : '핑퐁 핀볼 장애물과 서로 부딪히며 <strong>가장 먼저 도착선(Bottom)을 통과하는 선착순 우승자</strong>가 가려집니다!')}
+          ${winMode === 'all_clear'
+            ? `🏁 <strong>전원 완주 모드</strong>: 배정된 모든 ${isMarble ? '구슬' : '코인'}이 결승선에 다 도착해야 완주가 인정됩니다!<br><span style="font-size: 0.95rem; color: #0284c7;">(1등은 1개만 완주하면 되며, 마지막 순위는 최대 5개가 모두 도착해야 하는 핸디캡이 부여됩니다!)</span>`
+            : (winMode === 'last' 
+                ? (isMarble 
+                    ? '⚡ 굴곡 트랙과 역주행 방해물을 버티며 <strong>가장 늦게 도착하는 최후의 생존자</strong>가 1등 챔피언이 됩니다!' 
+                    : '🏓 촘촘한 핀볼 장애물에 걸려 오래 버티며 <strong>가장 마지막에 떨어지는 최후의 생존자</strong>가 1등 챔피언이 됩니다!') 
+                : (isMarble 
+                    ? '지그재그 롤러코스터 트랙과 역주행 범퍼를 뚫고 <strong>가장 먼저 도착선을 통과하는 우승자</strong>가 가려집니다!' 
+                    : '핑퐁 핀볼 장애물과 서로 부딪히며 <strong>가장 먼저 도착선(Bottom)을 통과하는 선착순 우승자</strong>가 가려집니다!'))}
         </p>
 
         <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 18px; margin-bottom: 36px; max-height: 52vh; overflow-y: auto; padding: 10px;">
           ${participants.map((p, idx) => {
-            const coins = getCoinAllocationForParticipant(p, idx, participants.length);
+            const coins = getCoinAllocationForParticipant(p, idx, participants.length, winMode);
             const isFirst = idx === 0;
             const pBg = isLight ? (isFirst ? '#fffbeb' : '#f8fafc') : '#1e293b';
             const pBorder = isLight ? (isFirst ? '2px solid #f59e0b' : '1.5px solid #e2e8f0') : (isFirst ? '2px solid #f59e0b' : '1.5px solid rgba(255, 255, 255, 0.12)');
@@ -4292,7 +4340,12 @@
     });
 
     document.getElementById('btn-toggle-win-mode')?.addEventListener('click', async () => {
-      const nextMode = winMode === 'last' ? 'first' : 'last';
+      // 3단계 순환 토글: first -> last -> all_clear -> first
+      let nextMode = 'first';
+      if (winMode === 'first') nextMode = 'last';
+      else if (winMode === 'last') nextMode = 'all_clear';
+      else nextMode = 'first';
+
       if (roomData.meta) roomData.meta.raceWinMode = nextMode;
       await updateRoomMeta(state.roomId, { raceWinMode: nextMode });
       renderCoinRaceLobbyView(container, roomData, roomId, isTeacherControl);
@@ -4331,15 +4384,22 @@
     }
 
     const isLight = roomData.meta?.raceTheme === 'light';
-    const winMode = roomData.meta?.raceWinMode || 'first';
+    const winMode = roomData.meta?.raceWinMode || 'first'; // 'first' | 'last' | 'all_clear'
     const participants = Object.values(roomData.participants || {});
     participants.sort((a, b) => (b.score || 0) - (a.score || 0));
+
+    let winBadgeHtml = '';
+    if (winMode === 'last') {
+      winBadgeHtml = '<span style="font-size: 0.95rem; color: #10b981; background: rgba(16, 185, 129, 0.15); padding: 3px 10px; border-radius: 8px; border: 1px solid #10b981;">🛡️ 꼴찌가 1등 (최후 생존자)</span>';
+    } else if (winMode === 'all_clear') {
+      winBadgeHtml = '<span style="font-size: 0.95rem; color: #38bdf8; background: rgba(56, 189, 248, 0.15); padding: 3px 10px; border-radius: 8px; border: 1px solid #38bdf8;">🏁 전원 완주 모드 (모든 코인 골인)</span>';
+    }
 
     container.innerHTML = `
       <div class="quiz-display-container" style="padding: 16px; text-align: center; max-width: 1220px; margin: 0 auto;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
           <h2 style="font-size: 1.6rem; color: #f59e0b; font-weight: 900; margin: 0; display: flex; align-items: center; gap: 8px;">
-            🎰 선착순 핑퐁 코인 레이스 ${winMode === 'last' ? '<span style="font-size: 0.95rem; color: #10b981; background: rgba(16, 185, 129, 0.15); padding: 3px 10px; border-radius: 8px; border: 1px solid #10b981;">🛡️ 꼴찌가 1등 (최후 생존자)</span>' : ''}
+            🎰 선착순 핑퐁 코인 레이스 ${winBadgeHtml}
           </h2>
           <div style="display: flex; gap: 10px; align-items: center;">
             ${renderBgmVolumeControlHtml('coin-run')}
@@ -4352,17 +4412,27 @@
         <div style="display: flex; gap: 16px; justify-content: center; align-items: flex-start; flex-wrap: wrap;">
           <div style="position: relative; background: ${isLight ? '#ffffff' : '#090d16'}; border: 2.5px solid #f59e0b; border-radius: 20px; overflow: hidden; box-shadow: ${isLight ? '0 20px 50px rgba(0, 0, 0, 0.12)' : '0 20px 50px rgba(0, 0, 0, 0.8), 0 0 30px rgba(245, 158, 11, 0.25)'};">
             <canvas id="coin-race-canvas" width="860" height="640" style="display: block; background: ${isLight ? 'radial-gradient(circle at center, #ffffff 0%, #f1f5f9 100%)' : 'radial-gradient(circle at center, #0f172a 0%, #020617 100%)'}; cursor: grab;"></canvas>
-            <button id="btn-reset-camera" class="btn btn-outline-sm" style="position: absolute; top: 12px; right: 12px; z-index: 10; background: ${isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(15, 23, 42, 0.88)'}; border: 1.5px solid #f59e0b; color: #d97706; font-weight: 900; cursor: pointer; backdrop-filter: blur(4px); box-shadow: 0 0 14px rgba(245, 158, 11, 0.25);">
-              🎥 ${winMode === 'last' ? '최후 생존 코인 추적' : '1등 코인 자동 추적'}
-            </button>
+            
+            <div style="position: absolute; top: 12px; right: 12px; z-index: 10; display: flex; gap: 6px; align-items: center;">
+              <button id="btn-cam-top-coin" class="btn btn-outline-sm" style="background: ${isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 23, 42, 0.9)'}; border: 1.5px solid #f59e0b; color: #d97706; font-weight: 900; cursor: pointer; padding: 5px 10px; border-radius: 8px; font-size: 0.82rem;">
+                ▲ 맨 위로
+              </button>
+              <button id="btn-cam-bottom-coin" class="btn btn-outline-sm" style="background: ${isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 23, 42, 0.9)'}; border: 1.5px solid #f59e0b; color: #d97706; font-weight: 900; cursor: pointer; padding: 5px 10px; border-radius: 8px; font-size: 0.82rem;">
+                ▼ 결승선
+              </button>
+              <button id="btn-reset-camera" class="btn btn-outline-sm" style="background: ${isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 23, 42, 0.9)'}; border: 1.5px solid #f59e0b; color: #d97706; font-weight: 900; cursor: pointer; padding: 5px 12px; border-radius: 8px; font-size: 0.85rem; box-shadow: 0 0 14px rgba(245, 158, 11, 0.25);">
+                🎥 ${winMode === 'last' ? '최후 생존 코인 추적' : '1등 코인 추적'}
+              </button>
+            </div>
+
             <div style="position: absolute; bottom: 12px; left: 12px; z-index: 10; background: ${isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(15, 23, 42, 0.85)'}; padding: 6px 14px; border-radius: 10px; font-size: 0.85rem; color: ${isLight ? '#475569' : '#94a3b8'}; font-weight: 700; border: 1px solid ${isLight ? '#cbd5e1' : 'rgba(255, 255, 255, 0.1)'}; pointer-events: none;">
               💡 마우스 드래그 / 휠 스크롤로 트랙 위치 자율 조작 가능
             </div>
           </div>
 
-          <div style="width: 300px; background: ${isLight ? '#ffffff' : '#0f172a'}; border: 1.5px solid ${isLight ? '#cbd5e1' : 'rgba(245, 158, 11, 0.3)'}; border-radius: 20px; padding: 20px; min-height: 640px; display: flex; flex-direction: column; box-shadow: ${isLight ? '0 10px 30px rgba(0, 0, 0, 0.06)' : '0 20px 45px rgba(0, 0, 0, 0.6)'};">
+          <div style="width: 310px; background: ${isLight ? '#ffffff' : '#0f172a'}; border: 1.5px solid ${isLight ? '#cbd5e1' : 'rgba(245, 158, 11, 0.3)'}; border-radius: 20px; padding: 18px; min-height: 640px; display: flex; flex-direction: column; box-shadow: ${isLight ? '0 10px 30px rgba(0, 0, 0, 0.06)' : '0 20px 45px rgba(0, 0, 0, 0.6)'};">
             <h3 style="font-size: 1.25rem; color: ${isLight ? '#b45309' : '#fbbf24'}; margin: 0 0 12px 0; border-bottom: 2px solid ${isLight ? '#fde68a' : 'rgba(245, 158, 11, 0.3)'}; padding-bottom: 10px; text-align: center; font-weight: 900;">
-              ${winMode === 'last' ? '🛡️ 실시간 생존 현황' : '🚩 실시간 코인 도착 현황'}
+              ${winMode === 'last' ? '🛡️ 실시간 생존 현황' : (winMode === 'all_clear' ? '🏁 전원 완주 현황' : '🚩 실시간 코인 도착 현황')}
             </h3>
             <div id="race-live-arrivals-list" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;">
               <div style="color: var(--text-muted); font-size: 0.95rem; text-align: center; margin-top: 20px; font-weight: 600;">
@@ -4387,6 +4457,7 @@
 
     let cameraY = 0;
     let isManualCamera = false;
+    let userInteractingUntil = 0;
     let isDragging = false;
     let dragStartY = 0;
     let startCamY = 0;
@@ -4395,14 +4466,17 @@
       isDragging = true;
       dragStartY = e.clientY;
       startCamY = cameraY;
+      isManualCamera = true;
+      userInteractingUntil = Date.now() + 5000;
       canvas.style.cursor = 'grabbing';
     });
 
     window.addEventListener('mousemove', (e) => {
       if (isDragging) {
         isManualCamera = true;
+        userInteractingUntil = Date.now() + 5000;
         const dy = e.clientY - dragStartY;
-        cameraY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, startCamY - dy));
+        cameraY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, startCamY - dy * 1.5));
       }
     });
 
@@ -4414,18 +4488,41 @@
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       isManualCamera = true;
-      cameraY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, cameraY + e.deltaY * 0.8));
+      userInteractingUntil = Date.now() + 5000;
+      cameraY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, cameraY + e.deltaY * 2.0));
     }, { passive: false });
 
     document.getElementById('btn-reset-camera')?.addEventListener('click', () => {
       isManualCamera = false;
+      userInteractingUntil = 0;
+    });
+
+    document.getElementById('btn-cam-top-coin')?.addEventListener('click', () => {
+      isManualCamera = true;
+      userInteractingUntil = Date.now() + 5000;
+      cameraY = 0;
+    });
+
+    document.getElementById('btn-cam-bottom-coin')?.addEventListener('click', () => {
+      isManualCamera = true;
+      userInteractingUntil = Date.now() + 5000;
+      cameraY = finishY - height + 100;
     });
 
     const PALETTE = ['#f59e0b', '#ec4899', '#38bdf8', '#10b981', '#a855f7', '#ef4444', '#84cc16', '#06b6d4', '#f97316', '#e11d48'];
 
+    // 참가자별 완주 통계 추적 객체 (all_clear 모드용)
+    const participantStats = {};
     const coins = [];
     participants.forEach((p, rankIdx) => {
-      const coinCount = getCoinAllocationForParticipant(p, rankIdx, participants.length);
+      const coinCount = getCoinAllocationForParticipant(p, rankIdx, participants.length, winMode);
+      participantStats[p.nickname] = {
+        nickname: p.nickname,
+        avatar: p.avatar || '🐶',
+        total: coinCount,
+        arrived: 0,
+        finished: false
+      };
       const color = PALETTE[rankIdx % PALETTE.length];
       for (let c = 0; c < coinCount; c++) {
         coins.push({
@@ -4466,31 +4563,31 @@
     }
 
     // 1. 최상단 플린코 (Zone 1: y=130..500)
-    addPegMatrix(130, 6, 70, 8, 9, 90, 60);
+    addPegMatrix(130, 6, 70, 8, 7, 95, 135);
 
     // 2. 상단 2차 플린코 (Zone 2: y=560..940, 직하강 완전 차단)
-    addPegMatrix(560, 6, 68, 9, 8, 70, 100);
+    addPegMatrix(560, 6, 68, 8, 7, 100, 140);
 
     // 3. 기어 사이 플린코 (Zone 3: y=1060..1380)
-    addPegMatrix(1080, 5, 65, 8, 9, 90, 60);
+    addPegMatrix(1080, 5, 65, 8, 7, 95, 135);
 
     // 4. 1차 갈림길 하단 플린코 (Zone 4: y=1720..1980)
-    addPegMatrix(1720, 4, 70, 9, 8, 65, 95);
+    addPegMatrix(1720, 4, 70, 8, 7, 100, 140);
 
     // 5. 2차 갈림길 상단 플린코 (Zone 5: y=2080..2380)
-    addPegMatrix(2080, 5, 65, 8, 9, 85, 60);
+    addPegMatrix(2080, 5, 65, 8, 7, 95, 135);
 
     // 6. 2차 갈림길 하단 플린코 (Zone 6: y=2720..3050)
-    addPegMatrix(2720, 5, 68, 9, 8, 70, 100);
+    addPegMatrix(2720, 5, 68, 8, 7, 100, 140);
 
     // 7. 3차 갈림길 상단 플린코 (Zone 7: y=3180..3420)
-    addPegMatrix(3180, 4, 65, 8, 9, 90, 60);
+    addPegMatrix(3180, 4, 65, 8, 7, 95, 135);
 
     // 8. 3차 갈림길 하단 플린코 (Zone 8: y=3700..4150)
-    addPegMatrix(3700, 6, 75, 7, 8, 120, 80);
+    addPegMatrix(3700, 6, 75, 7, 8, 120, 95);
 
     // 9. 4차 갈림길 하단 플린코 (Zone 9: y=4620..4980)
-    addPegMatrix(4620, 5, 72, 8, 9, 80, 55);
+    addPegMatrix(4620, 5, 72, 8, 7, 95, 135);
 
     // Rotating Gears (8 gears)
     const gears = [
@@ -4554,7 +4651,46 @@
       const listEl = document.getElementById('race-live-arrivals-list');
       if (!listEl) return;
       const isLastMode = winMode === 'last';
+      const isAllClearMode = winMode === 'all_clear';
       const totalCount = participants.length;
+
+      if (isAllClearMode) {
+        const sortedStats = Object.values(participantStats);
+        // 완주한 사람 먼저, 그 다음 도착 비율 높은 순
+        sortedStats.sort((a, b) => {
+          if (a.finished !== b.finished) return a.finished ? -1 : 1;
+          if (a.finished && b.finished) return a.finishRank - b.finishRank;
+          return (b.arrived / b.total) - (a.arrived / a.total);
+        });
+
+        listEl.innerHTML = `
+          <div style="background: ${isLight ? '#f0f9ff' : 'rgba(56, 189, 248, 0.15)'}; border: 1px solid #38bdf8; border-radius: 10px; padding: 8px; font-size: 0.85rem; font-weight: bold; color: ${isLight ? '#0369a1' : '#bae6fd'}; text-align: center; margin-bottom: 8px;">
+            🏁 전원 완주 모드<br>
+            배정된 코인이 모두 들어와야 완주!
+          </div>
+          ${sortedStats.map(stat => {
+            let rankBadge = '';
+            if (stat.finished) {
+              const r = stat.finishRank;
+              rankBadge = `<span style="color: #f59e0b; font-weight: 900; font-size: 0.85rem;">${r === 1 ? '🥇 1위 완주!' : r === 2 ? '🥈 2위 완주!' : r === 3 ? '🥉 3위 완주!' : `${r}위 완주!`}</span>`;
+            } else {
+              const pct = Math.round((stat.arrived / stat.total) * 100);
+              rankBadge = `<span style="color: ${isLight ? '#64748b' : '#94a3b8'}; font-weight: bold; font-size: 0.8rem;">${stat.arrived}/${stat.total} (${pct}%)</span>`;
+            }
+            return `
+              <div style="display: flex; align-items: center; justify-content: space-between; background: ${stat.finished ? (isLight ? '#ecfdf5' : 'rgba(16, 185, 129, 0.15)') : (isLight ? '#f8fafc' : '#1e293b')}; border: 1px solid ${stat.finished ? '#10b981' : (isLight ? '#e2e8f0' : 'rgba(255,255,255,0.1)')}; border-radius: 12px; padding: 8px 12px;">
+                <div style="display: flex; align-items: center; gap: 8px;">
+                  ${renderAvatarBadgeHtml(stat.avatar || '🐶', 30)}
+                  <span style="font-weight: bold; color: ${isLight ? '#0f172a' : '#ffffff'}; font-size: 0.95rem;">${escapeHtml(stat.nickname)}</span>
+                </div>
+                ${rankBadge}
+              </div>
+            `;
+          }).join('')}
+        `;
+        return;
+      }
+
       const remainingCount = totalCount - arrivedParticipants.length;
 
       listEl.innerHTML = `
@@ -4818,145 +4954,282 @@
         }
       });
 
-      // Update and Draw Coins
+      // Update and Draw Coins (4회 분할 서브스테핑 물리)
       if (countdown <= 0) {
+        const SUB_STEPS = 4;
+        const subDt = 1 / SUB_STEPS;
+
+        for (let step = 0; step < SUB_STEPS; step++) {
+          coins.forEach(c => {
+            if (c.arrived) return;
+
+            c.vy += 0.16 * subDt; // Gravity
+            c.vx *= Math.pow(0.99, subDt); // Drag
+            c.x += c.vx * subDt;
+            c.y += c.vy * subDt;
+
+            // 1. 좌우 외벽 충돌 및 하드 클램핑 (벽 밖으로 절대 나갈 수 없음 & 벽면 쐐기 끼임 100% 방지)
+            const minX = 15 + c.radius;
+            const maxX = width - 15 - c.radius;
+            if (c.x <= minX + 2) {
+              c.x = minX;
+              c.vx = Math.abs(c.vx) * 0.8 + 3.2; // 안쪽으로 강하게 튕김
+              c.vy = Math.max(c.vy, 2.0);
+              AudioEngine.playTick();
+            } else if (c.x >= maxX - 2) {
+              c.x = maxX;
+              c.vx = -Math.abs(c.vx) * 0.8 - 3.2; // 안쪽으로 강하게 튕김
+              c.vy = Math.max(c.vy, 2.0);
+              AudioEngine.playTick();
+            } else if (c.x < 75) {
+              // 외벽 인접 구역 안쪽 대각선 유도력 (벽에 붙지 않고 중앙 플린코로 활강)
+              c.vx += 1.6 * subDt;
+              c.vy = Math.max(c.vy, 1.8);
+            } else if (c.x > width - 75) {
+              // 외벽 인접 구역 안쪽 대각선 유도력
+              c.vx -= 1.6 * subDt;
+              c.vy = Math.max(c.vy, 1.8);
+            }
+
+            // 2. Slalom Funnel Deflectors 경사벽 충돌 판정 (좁아지는 협곡 관통 방지)
+            funnels.forEach(fn => {
+              if (c.y >= fn.y - 30 && c.y <= fn.y + 150) {
+                // 왼쪽 깔때기 선분: (0, fn.y) ~ (fn.leftW, fn.y + 120)
+                const segL = distToSegment(c.x, c.y, 0, fn.y, fn.leftW, fn.y + 120);
+                if (segL.dist < c.radius && segL.dist > 0) {
+                  const nx = segL.dx / segL.dist;
+                  const ny = segL.dy / segL.dist;
+                  c.x = segL.cx + nx * (c.radius + 1);
+                  c.y = segL.cy + ny * (c.radius + 1);
+                  const dot = c.vx * nx + c.vy * ny;
+                  if (dot < 0) {
+                    c.vx -= 1.6 * dot * nx;
+                    c.vy -= 1.6 * dot * ny;
+                  }
+                  c.vx += 1.5; // 중앙으로 미끄러짐
+                  c.vy += 1.0;
+                }
+
+                // 오른쪽 깔때기 선분: (width, fn.y) ~ (width - fn.rightW, fn.y + 120)
+                const segR = distToSegment(c.x, c.y, width, fn.y, width - fn.rightW, fn.y + 120);
+                if (segR.dist < c.radius && segR.dist > 0) {
+                  const nx = segR.dx / segR.dist;
+                  const ny = segR.dy / segR.dist;
+                  c.x = segR.cx + nx * (c.radius + 1);
+                  c.y = segR.cy + ny * (c.radius + 1);
+                  const dot = c.vx * nx + c.vy * ny;
+                  if (dot < 0) {
+                    c.vx -= 1.6 * dot * nx;
+                    c.vy -= 1.6 * dot * ny;
+                  }
+                  c.vx -= 1.5; // 중앙으로 미끄러짐
+                  c.vy += 1.0;
+                }
+              }
+            });
+
+            // 3. Flipper Paddles 핑퐁 리바운드 날개 충돌
+            if (c.y >= flipperY - 40 && c.y <= flipperY + 160) {
+              const flL = distToSegment(c.x, c.y, 130, flipperY, leftX2, leftY2);
+              if (flL.dist < c.radius + 7 && flL.dist > 0) {
+                const nx = flL.dx / flL.dist;
+                const ny = flL.dy / flL.dist;
+                c.x = flL.cx + nx * (c.radius + 8);
+                c.y = flL.cy + ny * (c.radius + 8);
+                c.vy = -Math.abs(c.vy) * 0.85 - 3.5; // 위쪽으로 팡!
+                c.vx += 3.0;
+                AudioEngine.playCorrect();
+              }
+
+              const flR = distToSegment(c.x, c.y, 730, flipperY, rightX2, rightY2);
+              if (flR.dist < c.radius + 7 && flR.dist > 0) {
+                const nx = flR.dx / flR.dist;
+                const ny = flR.dy / flR.dist;
+                c.x = flR.cx + nx * (c.radius + 8);
+                c.y = flR.cy + ny * (c.radius + 8);
+                c.vy = -Math.abs(c.vy) * 0.85 - 3.5; // 위쪽으로 팡!
+                c.vx -= 3.0;
+                AudioEngine.playCorrect();
+              }
+            }
+
+            // 4. Galimgil Split Islands 충돌
+            islands.forEach(isl => {
+              if (c.y >= isl.yStart - 20 && c.y <= isl.yEnd + 20) {
+                const segL = distToSegment(c.x, c.y, isl.centerX, isl.yStart, isl.centerX - 130, isl.yEnd);
+                if (segL.dist < c.radius + 2 && segL.dist > 0) {
+                  const nx = segL.dx / segL.dist;
+                  const ny = segL.dy / segL.dist;
+                  c.x = segL.cx + nx * (c.radius + 3);
+                  c.y = segL.cy + ny * (c.radius + 3);
+                  c.vx = -Math.abs(c.vx) - 2.0;
+                  c.vy += 1.0;
+                }
+                const segR = distToSegment(c.x, c.y, isl.centerX, isl.yStart, isl.centerX + 130, isl.yEnd);
+                if (segR.dist < c.radius + 2 && segR.dist > 0) {
+                  const nx = segR.dx / segR.dist;
+                  const ny = segR.dy / segR.dist;
+                  c.x = segR.cx + nx * (c.radius + 3);
+                  c.y = segR.cy + ny * (c.radius + 3);
+                  c.vx = Math.abs(c.vx) + 2.0;
+                  c.vy += 1.0;
+                }
+              }
+            });
+
+            // 5. Pegs 충돌
+            pegs.forEach(p => {
+              const dx = c.x - p.x;
+              const dy = c.y - p.y;
+              const dist = Math.hypot(dx, dy);
+              const minDist = c.radius + p.r;
+              if (dist < minDist && dist > 0) {
+                const nx = dx / dist;
+                const ny = dy / dist;
+                const overlap = minDist - dist;
+                c.x += nx * overlap;
+                c.y += ny * overlap;
+                const dot = c.vx * nx + c.vy * ny;
+                if (dot < 0) {
+                  c.vx -= (1 + 0.7) * dot * nx;
+                  c.vy -= (1 + 0.7) * dot * ny;
+                }
+                if (Math.abs(nx) < 0.25 && ny < 0) {
+                  c.vx += (Math.random() > 0.5 ? 1.8 : -1.8);
+                }
+                AudioEngine.playTick();
+              }
+            });
+
+            // 6. Bumpers 충돌
+            bumpers.forEach(b => {
+              const dx = c.x - b.x;
+              const dy = c.y - b.y;
+              const dist = Math.hypot(dx, dy);
+              const minDist = c.radius + b.r;
+              if (dist < minDist && dist > 0) {
+                const nx = dx / dist;
+                const ny = dy / dist;
+                const overlap = minDist - dist;
+                c.x += nx * overlap;
+                c.y += ny * overlap;
+                const dot = c.vx * nx + c.vy * ny;
+                if (dot < 0) {
+                  c.vx -= (1 + 1.4) * dot * nx;
+                  c.vy -= (1 + 1.4) * dot * ny;
+                }
+                b.pulse = 1.0;
+                AudioEngine.playCorrect();
+              }
+            });
+
+            // 7. Boosters
+            boosters.forEach(bst => {
+              if (c.x >= bst.x && c.x <= bst.x + bst.w && c.y >= bst.y && c.y <= bst.y + bst.h) {
+                c.vy += bst.vy * subDt;
+              }
+            });
+
+            // 하단 핑퐁 날개 구간 결승선 추진
+            if (c.y > 4700 && c.y < finishY) {
+              c.vy += 0.35 * subDt;
+            }
+
+            // 8. Finish Line collision
+            if (c.y >= finishY && !c.arrived) {
+              c.arrived = true;
+              const stat = participantStats[c.nickname];
+              if (stat) stat.arrived++;
+
+              if (winMode === 'all_clear') {
+                if (stat && stat.arrived >= stat.total && !stat.finished) {
+                  stat.finished = true;
+                  stat.finishRank = arrivedParticipants.length + 1;
+                  arrivedParticipants.push({
+                    nickname: stat.nickname,
+                    avatar: stat.avatar,
+                    rank: stat.finishRank,
+                    total: stat.total,
+                    arrived: stat.arrived
+                  });
+                  updateArrivalsListDOM();
+                  AudioEngine.playFanfare();
+                } else {
+                  updateArrivalsListDOM();
+                  AudioEngine.playTick();
+                }
+              } else {
+                if (!arrivedNicknames.has(c.nickname)) {
+                  arrivedNicknames.add(c.nickname);
+                  arrivedParticipants.push({
+                    nickname: c.nickname,
+                    avatar: c.avatar,
+                    rank: arrivedParticipants.length + 1
+                  });
+                  updateArrivalsListDOM();
+                  AudioEngine.playFanfare();
+                }
+              }
+            }
+          });
+
+          // 9. Coin vs Coin collision
+          for (let i = 0; i < coins.length; i++) {
+            for (let j = i + 1; j < coins.length; j++) {
+              const c1 = coins[i];
+              const c2 = coins[j];
+              if (c1.arrived || c2.arrived) continue;
+
+              const dx = c2.x - c1.x;
+              const dy = c2.y - c1.y;
+              const dist = Math.hypot(dx, dy);
+              const minDist = c1.radius + c2.radius;
+              if (dist < minDist && dist > 0) {
+                const nx = dx / dist;
+                const ny = dy / dist;
+                const overlap = minDist - dist;
+                c1.x -= nx * overlap * 0.5;
+                c1.y -= ny * overlap * 0.5;
+                c2.x += nx * overlap * 0.5;
+                c2.y += ny * overlap * 0.5;
+
+                const kx = c1.vx - c2.vx;
+                const ky = c1.vy - c2.vy;
+                const pVal = 2 * (nx * kx + ny * ky) / 2;
+                c1.vx -= pVal * nx;
+                c1.vy -= pVal * ny;
+                c2.vx += pVal * nx;
+                c2.vy += pVal * ny;
+              }
+            }
+          }
+
+          // 10. 서브스텝 종료 시 벽면 하드 클램핑 재확인 (충돌로 인한 벽 밖 탈출 100% 차단)
+          coins.forEach(c => {
+            if (!c.arrived) {
+              c.x = Math.max(15 + c.radius, Math.min(width - 15 - c.radius, c.x));
+            }
+          });
+        } // end of SUB_STEPS
+
+        // Fail-safe 안티스틱 (절대 갇힘 방지: 0.13초 이상 정체 시 즉각 탈출)
         coins.forEach(c => {
           if (c.arrived) return;
-
-          c.vy += 0.16; // Gravity
-          c.vx *= 0.99; // Drag
-          c.x += c.vx;
-          c.y += c.vy;
-
-          // Wall collision (벽에 달라붙지 않고 즉시 중앙 아래로 튕겨 나감)
-          if (c.x - c.radius < 15) {
-            c.x = 15 + c.radius;
-            c.vx = Math.abs(c.vx) * 0.8 + 2.8; // 안쪽으로 강하게 튕김
-            c.vy = Math.max(c.vy, 2.0) + 0.6; // 아래로 굴러떨어지게 추진
-            AudioEngine.playTick();
-          } else if (c.x + c.radius > width - 15) {
-            c.x = width - 15 - c.radius;
-            c.vx = -Math.abs(c.vx) * 0.8 - 2.8; // 안쪽으로 강하게 튕김
-            c.vy = Math.max(c.vy, 2.0) + 0.6; // 아래로 굴러떨어지게 추진
-            AudioEngine.playTick();
-          }
-
-          // Pegs collision (장애물과 충돌 시 사방으로 통통 튐)
-          pegs.forEach(p => {
-            const dx = c.x - p.x;
-            const dy = c.y - p.y;
-            const dist = Math.hypot(dx, dy);
-            const minDist = c.radius + p.r;
-            if (dist < minDist && dist > 0) {
-              const nx = dx / dist;
-              const ny = dy / dist;
-              const overlap = minDist - dist;
-              c.x += nx * overlap;
-              c.y += ny * overlap;
-              const dot = c.vx * nx + c.vy * ny;
-              c.vx -= (1 + 0.7) * dot * nx + (Math.random() - 0.5) * 0.6;
-              c.vy -= (1 + 0.7) * dot * ny;
-              // 페그 바로 위에 얹히지 않도록 약간의 좌우 킥 부여
-              if (Math.abs(nx) < 0.25 && ny < 0) {
-                c.vx += (Math.random() > 0.5 ? 1.8 : -1.8);
-              }
-              AudioEngine.playTick();
-            }
-          });
-
-          // Bumpers collision
-          bumpers.forEach(b => {
-            const dx = c.x - b.x;
-            const dy = c.y - b.y;
-            const dist = Math.hypot(dx, dy);
-            const minDist = c.radius + b.r;
-            if (dist < minDist && dist > 0) {
-              const nx = dx / dist;
-              const ny = dy / dist;
-              const overlap = minDist - dist;
-              c.x += nx * overlap;
-              c.y += ny * overlap;
-              const dot = c.vx * nx + c.vy * ny;
-              c.vx -= (1 + 1.4) * dot * nx;
-              c.vy -= (1 + 1.4) * dot * ny;
-              b.pulse = 1.0;
-              AudioEngine.playCorrect();
-            }
-          });
-
-          // Boosters
-          boosters.forEach(bst => {
-            if (c.x >= bst.x && c.x <= bst.x + bst.w && c.y >= bst.y && c.y <= bst.y + bst.h) {
-              c.vy += bst.vy;
-            }
-          });
-
-          // 하단 핑퐁 날개 구간(y > 4700) 결승선 직진 추진력 (골인 보장)
-          if (c.y > 4700 && c.y < finishY) {
-            c.vy += 0.35;
-          }
-
-          // 🚨 [코인 절대 갇힘 방지 Fail-Safe]: 18프레임(약 0.3초) 동안 이동량이 2.5px 미만이면 즉시 탈출 킥!
           const coinMoveDist = Math.hypot(c.x - (c.lastX || c.x), c.y - (c.lastY || c.y));
-          if (coinMoveDist < 2.5) {
+          if (coinMoveDist < 2.0) {
             c.stuckFrames = (c.stuckFrames || 0) + 1;
-            if (c.stuckFrames > 18) {
+            if (c.stuckFrames > 8) {
               c.stuckFrames = 0;
-              c.vy += 3.5; // 아래로 쾅!
-              c.vx += (c.x > width / 2 ? -3.0 : 3.0) + (Math.random() - 0.5) * 2.0;
+              c.vy = Math.max(c.vy, 2.5) + 3.2;
+              c.vx += (c.x > width / 2 ? -3.5 : 3.5) + (Math.random() - 0.5) * 2.0;
+              c.y += 10;
             }
           } else {
             c.stuckFrames = Math.max(0, (c.stuckFrames || 0) - 1);
           }
           c.lastX = c.x;
           c.lastY = c.y;
-
-          // Finish Line collision
-          if (c.y >= finishY && !c.arrived) {
-            c.arrived = true;
-            if (!arrivedNicknames.has(c.nickname)) {
-              arrivedNicknames.add(c.nickname);
-              arrivedParticipants.push({
-                nickname: c.nickname,
-                avatar: c.avatar,
-                rank: arrivedParticipants.length + 1
-              });
-              updateArrivalsListDOM();
-              AudioEngine.playFanfare();
-            }
-          }
         });
-
-        // Coin vs Coin collision
-        for (let i = 0; i < coins.length; i++) {
-          for (let j = i + 1; j < coins.length; j++) {
-            const c1 = coins[i];
-            const c2 = coins[j];
-            if (c1.arrived || c2.arrived) continue;
-
-            const dx = c2.x - c1.x;
-            const dy = c2.y - c1.y;
-            const dist = Math.hypot(dx, dy);
-            const minDist = c1.radius + c2.radius;
-            if (dist < minDist && dist > 0) {
-              const nx = dx / dist;
-              const ny = dy / dist;
-              const overlap = minDist - dist;
-              c1.x -= nx * overlap * 0.5;
-              c1.y -= ny * overlap * 0.5;
-              c2.x += nx * overlap * 0.5;
-              c2.y += ny * overlap * 0.5;
-
-              const kx = c1.vx - c2.vx;
-              const ky = c1.vy - c2.vy;
-              const pVal = 2 * (nx * kx + ny * ky) / 2;
-              c1.vx -= pVal * nx;
-              c1.vy -= pVal * ny;
-              c2.vx += pVal * nx;
-              c2.vy += pVal * ny;
-            }
-          }
-        }
 
         // All finished overlay
         if (arrivedParticipants.length === participants.length && !raceFinishedSent) {
@@ -4968,15 +5241,24 @@
             overlay.style.cssText = `position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 100; background: ${isLight ? 'rgba(255, 255, 255, 0.96)' : 'rgba(15, 23, 42, 0.95)'}; border: 3px solid #fbbf24; border-radius: 20px; padding: 24px 32px; text-align: center; box-shadow: 0 0 40px rgba(251, 191, 36, 0.85); width: 85%; max-width: 480px; backdrop-filter: blur(8px);`;
             
             let champ = arrivedParticipants[0];
+            let champTitle = '모든 코인 도착 완료!';
+            let champDesc = '가장 먼저 결승선을 통과한 선착순 1등:';
+
             if (winMode === 'last') {
               champ = arrivedParticipants[arrivedParticipants.length - 1];
+              champTitle = '최후의 생존자 결정!';
+              champDesc = '끝까지 살아남아 가장 늦게 도착한 최후의 1등:';
+            } else if (winMode === 'all_clear') {
+              champ = arrivedParticipants[0];
+              champTitle = '전원 완주 챔피언 결정!';
+              champDesc = '배정된 모든 코인을 가장 먼저 골인시킨 전원 완주 1등:';
             }
 
             overlay.innerHTML = `
               <div style="font-size: 2.5rem; margin-bottom: 8px;">${winMode === 'last' ? '🛡️' : '👑'}</div>
-              <h3 style="font-size: 1.6rem; color: #fbbf24; font-weight: 900; margin: 0 0 8px 0;">${winMode === 'last' ? '최후의 생존자 결정!' : '모든 코인 도착 완료!'}</h3>
+              <h3 style="font-size: 1.6rem; color: #fbbf24; font-weight: 900; margin: 0 0 8px 0;">${champTitle}</h3>
               <p style="color: ${isLight ? '#475569' : '#e2e8f0'}; font-size: 1.05rem; margin-bottom: 18px; line-height: 1.5;">
-                ${winMode === 'last' ? '끝까지 살아남아 가장 늦게 도착한 최후의 1등:' : '가장 먼저 결승선을 통과한 선착순 1등:'}<br>
+                ${champDesc}<br>
                 <strong style="color: #f59e0b; font-size: 1.35rem;">${champ?.avatar || ''} ${escapeHtml(champ?.nickname || '')}</strong>
               </p>
               <button id="btn-overlay-goto-result" class="btn btn-primary" style="font-size: 1.15rem; padding: 12px 28px; background: linear-gradient(135deg, #10b981, #059669); border: none; font-weight: 900; box-shadow: 0 4px 15px rgba(16, 185, 129, 0.4); cursor: pointer;">
@@ -4986,7 +5268,7 @@
             canvasBox.appendChild(overlay);
 
             document.getElementById('btn-overlay-goto-result')?.addEventListener('click', async () => {
-              let finalResults = arrivedParticipants.slice();
+              let finalResults = [];
               if (winMode === 'last') {
                 finalResults = arrivedParticipants.slice().reverse().map((p, idx) => ({
                   nickname: p.nickname,
@@ -5103,15 +5385,22 @@
     }
 
     const isLight = roomData.meta?.raceTheme === 'light';
-    const winMode = roomData.meta?.raceWinMode || 'first';
+    const winMode = roomData.meta?.raceWinMode || 'first'; // 'first' | 'last' | 'all_clear'
     const participants = Object.values(roomData.participants || {});
     participants.sort((a, b) => (b.score || 0) - (a.score || 0));
+
+    let winBadgeHtml = '';
+    if (winMode === 'last') {
+      winBadgeHtml = '<span style="font-size: 0.95rem; color: #10b981; background: rgba(16, 185, 129, 0.15); padding: 3px 10px; border-radius: 8px; border: 1px solid #10b981;">🛡️ 꼴찌가 1등 (최후 생존자)</span>';
+    } else if (winMode === 'all_clear') {
+      winBadgeHtml = '<span style="font-size: 0.95rem; color: #0284c7; background: rgba(2, 132, 199, 0.15); padding: 3px 10px; border-radius: 8px; border: 1px solid #0284c7;">🏁 전원 완주 모드 (모든 구슬 골인)</span>';
+    }
 
     container.innerHTML = `
       <div class="quiz-display-container" style="padding: 16px; text-align: center; max-width: 1220px; margin: 0 auto;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
           <h2 style="font-size: 1.6rem; color: #0284c7; font-weight: 900; margin: 0; display: flex; align-items: center; gap: 8px;">
-            🔮 선착순 구슬 롤러코스터 레이스 ${winMode === 'last' ? '<span style="font-size: 0.95rem; color: #10b981; background: rgba(16, 185, 129, 0.15); padding: 3px 10px; border-radius: 8px; border: 1px solid #10b981;">🛡️ 꼴찌가 1등 (최후 생존자)</span>' : ''}
+            🔮 선착순 구슬 롤러코스터 레이스 ${winBadgeHtml}
           </h2>
           <div style="display: flex; gap: 10px; align-items: center;">
             ${renderBgmVolumeControlHtml('marble-run')}
@@ -5124,17 +5413,27 @@
         <div style="display: flex; gap: 16px; justify-content: center; align-items: flex-start; flex-wrap: wrap;">
           <div style="position: relative; background: ${isLight ? '#ffffff' : '#080d1a'}; border: 2.5px solid #0284c7; border-radius: 20px; overflow: hidden; box-shadow: ${isLight ? '0 20px 50px rgba(0, 0, 0, 0.12)' : '0 20px 50px rgba(0, 0, 0, 0.8), 0 0 30px rgba(2, 132, 199, 0.25)'};">
             <canvas id="marble-race-canvas" width="860" height="640" style="display: block; background: ${isLight ? 'radial-gradient(circle at center, #ffffff 0%, #f0fdf4 100%)' : 'radial-gradient(circle at center, #0f172a 0%, #030712 100%)'}; cursor: grab;"></canvas>
-            <button id="btn-reset-camera-marble" class="btn btn-outline-sm" style="position: absolute; top: 12px; right: 12px; z-index: 10; background: ${isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(15, 23, 42, 0.88)'}; border: 1.5px solid #0284c7; color: #0284c7; font-weight: 900; cursor: pointer; backdrop-filter: blur(4px); box-shadow: 0 0 14px rgba(2, 132, 199, 0.25);">
-              🎥 ${winMode === 'last' ? '최후 생존 구슬 추적' : '1등 구슬 자동 추적'}
-            </button>
+            
+            <div style="position: absolute; top: 12px; right: 12px; z-index: 10; display: flex; gap: 6px; align-items: center;">
+              <button id="btn-cam-top-marble" class="btn btn-outline-sm" style="background: ${isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 23, 42, 0.9)'}; border: 1.5px solid #0284c7; color: #0284c7; font-weight: 900; cursor: pointer; padding: 5px 10px; border-radius: 8px; font-size: 0.82rem;">
+                ▲ 맨 위로
+              </button>
+              <button id="btn-cam-bottom-marble" class="btn btn-outline-sm" style="background: ${isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 23, 42, 0.9)'}; border: 1.5px solid #0284c7; color: #0284c7; font-weight: 900; cursor: pointer; padding: 5px 10px; border-radius: 8px; font-size: 0.82rem;">
+                ▼ 결승선
+              </button>
+              <button id="btn-reset-camera-marble" class="btn btn-outline-sm" style="background: ${isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 23, 42, 0.9)'}; border: 1.5px solid #0284c7; color: #0284c7; font-weight: 900; cursor: pointer; padding: 5px 12px; border-radius: 8px; font-size: 0.85rem; box-shadow: 0 0 14px rgba(2, 132, 199, 0.25);">
+                🎥 ${winMode === 'last' ? '최후 생존 구슬 추적' : '1등 구슬 추적'}
+              </button>
+            </div>
+
             <div style="position: absolute; bottom: 12px; left: 12px; z-index: 10; background: ${isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(15, 23, 42, 0.85)'}; padding: 6px 14px; border-radius: 10px; font-size: 0.85rem; color: ${isLight ? '#475569' : '#94a3b8'}; font-weight: 700; border: 1px solid ${isLight ? '#cbd5e1' : 'rgba(255, 255, 255, 0.1)'}; pointer-events: none;">
               💡 마우스 드래그 / 휠 스크롤로 트랙 위치 자율 조작 가능
             </div>
           </div>
 
-          <div style="width: 300px; background: ${isLight ? '#ffffff' : '#0f172a'}; border: 1.5px solid ${isLight ? '#cbd5e1' : 'rgba(2, 132, 199, 0.3)'}; border-radius: 20px; padding: 20px; min-height: 640px; display: flex; flex-direction: column; box-shadow: ${isLight ? '0 10px 30px rgba(0, 0, 0, 0.06)' : '0 20px 45px rgba(0, 0, 0, 0.6)'};">
+          <div style="width: 310px; background: ${isLight ? '#ffffff' : '#0f172a'}; border: 1.5px solid ${isLight ? '#cbd5e1' : 'rgba(2, 132, 199, 0.3)'}; border-radius: 20px; padding: 18px; min-height: 640px; display: flex; flex-direction: column; box-shadow: ${isLight ? '0 10px 30px rgba(0, 0, 0, 0.06)' : '0 20px 45px rgba(0, 0, 0, 0.6)'};">
             <h3 style="font-size: 1.25rem; color: ${isLight ? '#0284c7' : '#38bdf8'}; margin: 0 0 12px 0; border-bottom: 2px solid ${isLight ? '#bae6fd' : 'rgba(2, 132, 199, 0.3)'}; padding-bottom: 10px; text-align: center; font-weight: 900;">
-              ${winMode === 'last' ? '🛡️ 실시간 생존 현황' : '🏁 실시간 구슬 도착 현황'}
+              ${winMode === 'last' ? '🛡️ 실시간 생존 현황' : (winMode === 'all_clear' ? '🏁 전원 완주 현황' : '🏁 실시간 구슬 도착 현황')}
             </h3>
             <div id="marble-live-arrivals-list" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;">
               <div style="color: var(--text-muted); font-size: 0.95rem; text-align: center; margin-top: 20px; font-weight: 600;">
@@ -5154,11 +5453,12 @@
 
     const width = canvas.width;
     const height = canvas.height;
-    const VIRTUAL_HEIGHT = 5500;
-    const finishY = 5200;
+    const VIRTUAL_HEIGHT = 5800;
+    const finishY = 5480;
 
     let cameraY = 0;
     let isManualCamera = false;
+    let userInteractingUntil = 0;
     let isDragging = false;
     let dragStartY = 0;
     let startCamY = 0;
@@ -5167,14 +5467,17 @@
       isDragging = true;
       dragStartY = e.clientY;
       startCamY = cameraY;
+      isManualCamera = true;
+      userInteractingUntil = Date.now() + 5000;
       canvas.style.cursor = 'grabbing';
     });
 
     window.addEventListener('mousemove', (e) => {
       if (isDragging) {
         isManualCamera = true;
+        userInteractingUntil = Date.now() + 5000;
         const dy = e.clientY - dragStartY;
-        cameraY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, startCamY - dy));
+        cameraY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, startCamY - dy * 1.5));
       }
     });
 
@@ -5186,18 +5489,40 @@
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       isManualCamera = true;
-      cameraY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, cameraY + e.deltaY * 0.8));
+      userInteractingUntil = Date.now() + 5000;
+      cameraY = Math.max(0, Math.min(VIRTUAL_HEIGHT - height, cameraY + e.deltaY * 2.0));
     }, { passive: false });
 
     document.getElementById('btn-reset-camera-marble')?.addEventListener('click', () => {
       isManualCamera = false;
+      userInteractingUntil = 0;
+    });
+
+    document.getElementById('btn-cam-top-marble')?.addEventListener('click', () => {
+      isManualCamera = true;
+      userInteractingUntil = Date.now() + 5000;
+      cameraY = 0;
+    });
+
+    document.getElementById('btn-cam-bottom-marble')?.addEventListener('click', () => {
+      isManualCamera = true;
+      userInteractingUntil = Date.now() + 5000;
+      cameraY = finishY - height + 100;
     });
 
     const PALETTE = ['#0284c7', '#ec4899', '#f59e0b', '#10b981', '#8b5cf6', '#ef4444', '#14b8a6', '#f97316', '#6366f1', '#e11d48'];
 
+    const participantStats = {};
     const marbles = [];
     participants.forEach((p, rankIdx) => {
-      const marbleCount = getCoinAllocationForParticipant(p, rankIdx, participants.length);
+      const marbleCount = getCoinAllocationForParticipant(p, rankIdx, participants.length, winMode);
+      participantStats[p.nickname] = {
+        nickname: p.nickname,
+        avatar: p.avatar || '🐶',
+        total: marbleCount,
+        arrived: 0,
+        finished: false
+      };
       const color = PALETTE[rankIdx % PALETTE.length];
       for (let c = 0; c < marbleCount; c++) {
         marbles.push({
@@ -5205,7 +5530,7 @@
           nickname: p.nickname,
           avatar: p.avatar || '🐶',
           color: color,
-          x: 100 + Math.random() * 80,
+          x: 130 + Math.random() * 50,
           y: 70 + Math.random() * 40,
           vx: 2.0 + Math.random() * 1.0,
           vy: 0.8 + Math.random() * 0.5,
@@ -5220,24 +5545,26 @@
       }
     });
 
-    // 16 Continuous Serpentine Racing Road Tiers & U-Turn Elbows
+    // 16 Continuous Serpentine Racing Road Tiers & U-Turn Elbows (완전 매끄러운 C1 연속 롤러코스터 레일)
     const roadStraights = [];
     const uTurnElbows = [];
     const reverseSprings = [];
     const speedBoosters = [];
     const swirlFunnels = [];
     const propellers = [];
-    const railNum = 17;
-    // 도로 폭 125px로 대폭 확장하여 구슬들이 시원하게 질주 가능
-    const ROAD_WIDTH = 125;
+    const railNum = 16;
+    const ROAD_WIDTH = 110;
+    const U_RADIUS = 70;
+    const LEFT_X = 140;
+    const RIGHT_X = 720;
 
     for (let i = 0; i < railNum; i++) {
-      const yStart = 160 + i * 320;
-      const yEnd = yStart + 220;
+      const yStart = 140 + i * 340;
+      const yEnd = yStart + 200;
       const isRightDown = i % 2 === 0;
 
-      const x1 = isRightDown ? 110 : 750;
-      const x2 = isRightDown ? 750 : 110;
+      const x1 = isRightDown ? LEFT_X : RIGHT_X;
+      const x2 = isRightDown ? RIGHT_X : LEFT_X;
 
       roadStraights.push({
         id: i,
@@ -5255,30 +5582,29 @@
         if (isRightDown) {
           uTurnElbows.push({
             id: i,
-            centerX: 750,
-            centerY: yEnd + 50,
-            radius: 50,
+            centerX: RIGHT_X,
+            centerY: yEnd + U_RADIUS, // yEnd + 70
+            radius: U_RADIUS,
             isRight: true
           });
         } else {
           uTurnElbows.push({
             id: i,
-            centerX: 110,
-            centerY: yEnd + 50,
-            radius: 50,
+            centerX: LEFT_X,
+            centerY: yEnd + U_RADIUS, // yEnd + 70
+            radius: U_RADIUS,
             isRight: false
           });
         }
       }
 
-      // Reverse Springs ON ROAD: 갓길에 바짝 밀착(offset=38) & 슬림화(r=13)하여 85px 이상 넓은 통과로 개방
       if (i === 3 || i === 7 || i === 11 || i === 14) {
-        const springBaseX = isRightDown ? 560 : 300;
+        const springBaseX = isRightDown ? 540 : 320;
         const springBaseY = yStart + (springBaseX - x1) * ((yEnd - yStart) / (x2 - x1));
         const trackAngle = Math.atan2(yEnd - yStart, x2 - x1);
         const offsetSign = (i % 2 === 0) ? 1 : -1;
-        const offNx = -Math.sin(trackAngle) * (38 * offsetSign);
-        const offNy = Math.cos(trackAngle) * (38 * offsetSign);
+        const offNx = -Math.sin(trackAngle) * (34 * offsetSign);
+        const offNy = Math.cos(trackAngle) * (34 * offsetSign);
 
         reverseSprings.push({
           x: springBaseX + offNx,
@@ -5288,7 +5614,6 @@
         });
       }
 
-      // Speed Boosters ON ROAD
       if (i % 3 === 0) {
         const boostX = 430;
         const boostY = yStart + (boostX - x1) * ((yEnd - yStart) / (x2 - x1));
@@ -5300,7 +5625,6 @@
         });
       }
 
-      // Swirl Funnel
       if (i === 5 || i === 12) {
         const funnelX = isRightDown ? 380 : 480;
         const funnelY = yStart + (funnelX - x1) * ((yEnd - yStart) / (x2 - x1));
@@ -5313,8 +5637,7 @@
         });
       }
 
-      // Rotating Propellers ON ROAD
-      if (i === 9 || i === 15) {
+      if (i === 9 || i === 13) {
         const propX = isRightDown ? 450 : 410;
         const propY = yStart + (propX - x1) * ((yEnd - yStart) / (x2 - x1));
         propellers.push({
@@ -5345,14 +5668,52 @@
       const listEl = document.getElementById('marble-live-arrivals-list');
       if (!listEl) return;
       const isLastMode = winMode === 'last';
+      const isAllClearMode = winMode === 'all_clear';
       const totalCount = participants.length;
+
+      if (isAllClearMode) {
+        const sortedStats = Object.values(participantStats);
+        sortedStats.sort((a, b) => {
+          if (a.finished !== b.finished) return a.finished ? -1 : 1;
+          if (a.finished && b.finished) return a.finishRank - b.finishRank;
+          return (b.arrived / b.total) - (a.arrived / a.total);
+        });
+
+        listEl.innerHTML = `
+          <div style="background: ${isLight ? '#f0f9ff' : 'rgba(2, 132, 199, 0.15)'}; border: 1px solid #0284c7; border-radius: 10px; padding: 8px; font-size: 0.85rem; font-weight: bold; color: ${isLight ? '#0369a1' : '#bae6fd'}; text-align: center; margin-bottom: 8px;">
+            🏁 전원 완주 모드<br>
+            배정된 구슬이 모두 들어와야 완주!
+          </div>
+          ${sortedStats.map(stat => {
+            let rankBadge = '';
+            if (stat.finished) {
+              const r = stat.finishRank;
+              rankBadge = `<span style="color: #0284c7; font-weight: 900; font-size: 0.85rem;">${r === 1 ? '🥇 1위 완주!' : r === 2 ? '🥈 2위 완주!' : r === 3 ? '🥉 3위 완주!' : `${r}위 완주!`}</span>`;
+            } else {
+              const pct = Math.round((stat.arrived / stat.total) * 100);
+              rankBadge = `<span style="color: ${isLight ? '#64748b' : '#94a3b8'}; font-weight: bold; font-size: 0.8rem;">${stat.arrived}/${stat.total} (${pct}%)</span>`;
+            }
+            return `
+              <div style="display: flex; align-items: center; justify-content: space-between; background: ${stat.finished ? (isLight ? '#ecfdf5' : 'rgba(16, 185, 129, 0.15)') : (isLight ? '#f8fafc' : '#1e293b')}; border: 1px solid ${stat.finished ? '#10b981' : (isLight ? '#e2e8f0' : 'rgba(255,255,255,0.1)')}; border-radius: 12px; padding: 8px 12px;">
+                <div style="display: flex; align-items: center; gap: 8px;">
+                  ${renderAvatarBadgeHtml(stat.avatar || '🐶', 30)}
+                  <span style="font-weight: bold; color: ${isLight ? '#0f172a' : '#ffffff'}; font-size: 0.95rem;">${escapeHtml(stat.nickname)}</span>
+                </div>
+                ${rankBadge}
+              </div>
+            `;
+          }).join('')}
+        `;
+        return;
+      }
+
       const remainingCount = totalCount - arrivedParticipants.length;
 
       listEl.innerHTML = `
         ${isLastMode ? `
           <div style="background: ${isLight ? '#fef3c7' : 'rgba(245, 158, 11, 0.2)'}; border: 1px solid #f59e0b; border-radius: 10px; padding: 8px; font-size: 0.85rem; font-weight: bold; color: ${isLight ? '#92400e' : '#fef08a'}; text-align: center; margin-bottom: 8px;">
             🛡️ 최후 생존자 모드 (가장 늦게 도착하면 1등!)<br>
-            현재 레이스 주행 중: <strong>${remainingCount}명</strong>
+            현재 생존 주행 중: <strong>${remainingCount}명</strong>
           </div>
         ` : ''}
         ${arrivedParticipants.map((p, idx) => {
@@ -5379,6 +5740,11 @@
     }
 
     function loop() {
+      if (isManualCamera && userInteractingUntil > 0 && Date.now() > userInteractingUntil) {
+        isManualCamera = false;
+        userInteractingUntil = 0;
+      }
+
       if (!isManualCamera) {
         let targetCamY = 0;
         if (winMode === 'last') {
@@ -5448,7 +5814,7 @@
 
       // Draw U-Turn Elbows
       uTurnElbows.forEach(ut => {
-        if (ut.centerY - cameraY > -100 && ut.centerY - cameraY < height + 100) {
+        if (ut.centerY - cameraY > -120 && ut.centerY - cameraY < height + 120) {
           ctx.save();
           const startAngle = ut.isRight ? -Math.PI / 2 : Math.PI / 2;
           const endAngle = ut.isRight ? Math.PI / 2 : Math.PI * 1.5;
@@ -5470,6 +5836,16 @@
           ctx.beginPath();
           ctx.arc(ut.centerX, ut.centerY - cameraY, Math.max(10, ut.radius - ROAD_WIDTH / 2), startAngle, endAngle);
           ctx.stroke();
+
+          // Center Dash Line
+          ctx.strokeStyle = isLight ? '#94a3b8' : 'rgba(255, 255, 255, 0.25)';
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([10, 8]);
+          ctx.beginPath();
+          ctx.arc(ut.centerX, ut.centerY - cameraY, ut.radius, startAngle, endAngle);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
           ctx.restore();
         }
       });
@@ -5573,7 +5949,10 @@
         ctx.fillStyle = '#0284c7';
         ctx.font = '900 18px Cafe24Surround, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(winMode === 'last' ? '🏁 FINISH LINE (구슬 레이스 - 최후 생존자 결승선) 🏁' : '🏁 FINISH LINE (구슬 롤러코스터 결승선) 🏁', width / 2, finishY - cameraY + 32);
+        let finText = '🏁 FINISH LINE (구슬 롤러코스터 결승선) 🏁';
+        if (winMode === 'last') finText = '🏁 FINISH LINE (구슬 레이스 - 최후 생존자 결승선) 🏁';
+        else if (winMode === 'all_clear') finText = '🏁 FINISH LINE (구슬 레이스 - 전원 완주 결승선) 🏁';
+        ctx.fillText(finText, width / 2, finishY - cameraY + 32);
         ctx.restore();
       }
 
@@ -5582,125 +5961,140 @@
         marbles.forEach(m => {
           if (m.arrived) return;
 
-          // Track Guiding Physics (U턴 트랩 없는 완벽한 연속 롤러코스터 주행)
-          let onTrack = false;
+          const curIdx = m.currentRailIndex || 0;
+          const curRoad = roadStraights[curIdx];
+          const curUTurn = curIdx < uTurnElbows.length ? uTurnElbows[curIdx] : null;
 
-          // 1. 직선 도로 구간 물리
-          roadStraights.forEach(rd => {
+          // 1. U-Turn Elbow 검사 (현재 레일의 U턴 회전 및 슬링샷 사출)
+          let inElbow = false;
+          if (curUTurn) {
+            const ut = curUTurn;
+            const dx = m.x - ut.centerX;
+            const dy = m.y - ut.centerY;
+            const dist = Math.hypot(dx, dy);
+            const isInElbowX = ut.isRight ? (m.x >= ut.centerX - 25) : (m.x <= ut.centerX + 25);
+            const isInElbowY = (m.y >= ut.centerY - ut.radius - 25 && m.y <= ut.centerY + ut.radius + 35);
+
+            if (isInElbowX && isInElbowY) {
+              inElbow = true;
+              const angle = Math.atan2(dy, dx);
+              // 접선 방향: 우측은 시계방향(-sin, cos), 좌측은 반시계방향(sin, -cos)
+              const tangX = ut.isRight ? -Math.sin(angle) : Math.sin(angle);
+              const tangY = ut.isRight ? Math.cos(angle) : -Math.cos(angle);
+
+              // 롤러코스터 원심 가속력
+              m.vx += tangX * 0.52;
+              m.vy += Math.max(0.25, tangY * 0.52);
+
+              // 반경 복원력
+              const radDiff = dist - ut.radius;
+              m.vx -= (dx / (dist || 1)) * radDiff * 0.08;
+              m.vy -= (dy / (dist || 1)) * radDiff * 0.08;
+
+              // 외벽 가드레일 하드 클램프 (외벽 밖으로 절대 못 나감)
+              const maxR = ut.radius + ROAD_WIDTH / 2 - m.radius;
+              const minR = Math.max(12, ut.radius - ROAD_WIDTH / 2 + m.radius);
+              if (dist > maxR) {
+                m.x = ut.centerX + (dx / (dist || 1)) * maxR;
+                m.y = ut.centerY + (dy / (dist || 1)) * maxR;
+                m.vx *= 0.85;
+                m.vy *= 0.85;
+              } else if (dist < minR) {
+                m.x = ut.centerX + (dx / (dist || 1)) * minR;
+                m.y = ut.centerY + (dy / (dist || 1)) * minR;
+              }
+
+              // U턴 하단부 통과 시 -> 다음 직선 도로로 강력 슬링샷 사출!
+              if (ut.isRight) {
+                if (dy > 20 && angle > 0.45) {
+                  m.currentRailIndex = curIdx + 1;
+                  m.vx = Math.min(m.vx, -4.8); // 왼쪽으로 강력 발사!
+                  m.vy = Math.max(m.vy, 2.8);
+                }
+              } else {
+                if (dy > 20 && (angle < -0.45 || angle > 2.2)) {
+                  m.currentRailIndex = curIdx + 1;
+                  m.vx = Math.max(m.vx, 4.8); // 오른쪽으로 강력 발사!
+                  m.vy = Math.max(m.vy, 2.8);
+                }
+              }
+            }
+          }
+
+          // 2. 직선 도로 구간 물리 (현재 레일만 격리 적용, 이전 레일의 간섭 0%)
+          if (!inElbow && curRoad) {
+            const rd = curRoad;
             const segDx = rd.x2 - rd.x1;
             const segDy = rd.y2 - rd.y1;
-            // 구슬의 직선 투영 t (0 ~ 1)
             const rawT = ((m.x - rd.x1) * segDx + (m.y - rd.y1) * segDy) / rd.lengthSq;
             const t = Math.max(0, Math.min(1, rawT));
             const projX = rd.x1 + t * segDx;
             const projY = rd.y1 + t * segDy;
             const dist = Math.hypot(m.x - projX, m.y - projY);
 
-            // 도로 영향권 (125px 도로 폭)
-            if (dist <= (ROAD_WIDTH / 2) + 20 && rawT >= -0.05 && rawT <= 1.05) {
-              onTrack = true;
-              const angle = Math.atan2(segDy, segDx);
-              const trackDirX = Math.cos(angle);
-              const trackDirY = Math.sin(angle);
+            const angle = Math.atan2(segDy, segDx);
+            const trackDirX = Math.cos(angle);
+            const trackDirY = Math.sin(angle);
 
-              // 도로 하향 가속 (경사면 주행 추진력)
-              m.vx += trackDirX * 0.22;
-              m.vy += trackDirY * 0.22;
+            // 도로 하향 가속
+            m.vx += trackDirX * 0.32;
+            m.vy += trackDirY * 0.32;
 
-              // 도로 중심선으로 당기는 약한 복원력
-              const offX = m.x - projX;
-              const offY = m.y - projY;
-              m.vx -= offX * 0.02;
-              m.vy -= offY * 0.02;
+            // 도로 중심선 복원력
+            const offX = m.x - projX;
+            const offY = m.y - projY;
+            m.vx -= offX * 0.03;
+            m.vy -= offY * 0.03;
 
-              // U턴 출입구(도로 끝자락 rawT > 0.88 또는 rawT < 0.12)에서는 끝을 열어두어 구슬이 자유롭게 U턴으로 진입하게 함
-              const isNearEnd = (rawT > 0.88 && rd.id < railNum - 1) || (rawT < 0.12 && rd.id > 0);
-              const maxDist = (ROAD_WIDTH / 2) - m.radius;
-
-              if (!isNearEnd && dist > maxDist) {
-                // 도로 옆면 가드레일 튕김
-                const normX = offX / (dist || 1);
-                const normY = offY / (dist || 1);
-                m.x = projX + normX * maxDist;
-                m.y = projY + normY * maxDist;
-                const dot = m.vx * normX + m.vy * normY;
-                if (dot > 0) {
-                  m.vx -= 1.5 * dot * normX;
-                  m.vy -= 1.5 * dot * normY;
-                  AudioEngine.playTick();
-                }
+            // 가드레일 하드 반사 (도로 밖 탈선 절대 방지)
+            const maxDist = (ROAD_WIDTH / 2) - m.radius;
+            if (dist > maxDist) {
+              const normX = offX / (dist || 1);
+              const normY = offY / (dist || 1);
+              m.x = projX + normX * maxDist;
+              m.y = projY + normY * maxDist;
+              const dot = m.vx * normX + m.vy * normY;
+              if (dot > 0) {
+                m.vx -= 1.6 * dot * normX;
+                m.vy -= 1.6 * dot * normY;
+                AudioEngine.playTick();
               }
             }
-          });
 
-          // 2. U-Turn Elbows 물리 (원호 각도 범위 내에서 강력한 회전 추진력 부여)
-          uTurnElbows.forEach(ut => {
-            const dx = m.x - ut.centerX;
-            const dy = m.y - ut.centerY;
-            const dist = Math.hypot(dx, dy);
-
-            // 오른쪽 U턴: x >= ut.centerX - 15 (오른쪽 반원 영역)
-            // 왼쪽 U턴: x <= ut.centerX + 15 (왼쪽 반원 영역)
-            const isInSemiCircle = ut.isRight ? (m.x >= ut.centerX - 15) : (m.x <= ut.centerX + 15);
-
-            if (isInSemiCircle && dist >= 10 && dist <= ut.radius + (ROAD_WIDTH / 2) + 30) {
-              onTrack = true;
-              const angle = Math.atan2(dy, dx);
-              
-              // 회전 접선 방향 (반시계 / 시계 회전으로 아래로 흐름)
-              const tangX = ut.isRight ? -Math.sin(angle) : Math.sin(angle);
-              const tangY = ut.isRight ? Math.cos(angle) : -Math.cos(angle);
-
-              // U턴을 시원하게 탈출시키는 강력한 회전 가속도 (0.42)
-              m.vx += tangX * 0.42;
-              m.vy += Math.max(0.15, tangY * 0.42);
-
-              // 반원 궤도 중심 반경 50 유지 (Radial Guidance)
-              const radDiff = dist - ut.radius;
-              m.vx -= (dx / dist) * radDiff * 0.05;
-              m.vy -= (dy / dist) * radDiff * 0.05;
-
-              // U턴 출구(각도 PI/2 부근)에 도달하면 다음 도로 방향으로 즉시 발사!
-              if (ut.isRight && angle > 0.9) {
-                m.vx = Math.min(m.vx, -3.2); // 다음 레일(왼쪽 아래)로 슛!
-                m.vy = Math.max(m.vy, 2.0);
-              } else if (!ut.isRight && (angle < -0.9 || angle > 2.2)) {
-                m.vx = Math.max(m.vx, 3.2); // 다음 레일(오른쪽 아래)로 슛!
-                m.vy = Math.max(m.vy, 2.0);
+            // 도로 끝 도달 시 U턴으로 자연스럽게 진입
+            if (rawT >= 0.94 && curIdx < railNum - 1) {
+              if (rd.isRightDown) {
+                m.vx = Math.max(m.vx, 3.2);
+                m.vy = Math.max(m.vy, 2.2);
+              } else {
+                m.vx = Math.min(m.vx, -3.2);
+                m.vy = Math.max(m.vy, 2.2);
               }
             }
-          });
+          }
 
-          // 기본 물리 감속 및 중력
-          m.vx *= 0.985;
-          m.vy *= 0.985;
-          m.vy += 0.14; // 상시 아래 방향 중력
+          // 3. 기본 물리 감속 및 하향 중력
+          m.vx *= 0.988;
+          m.vy *= 0.988;
+          m.vy += 0.16; // 하향 중력
           m.x += m.vx;
           m.y += m.vy;
 
-          // 🚨 [절대 갇힘 방지 Fail-Safe]: 이전 위치 대비 이동량이 2.5px 미만이면 정체 감지
+          // 4. [절대 갇힘 방지 Zero-Stuck Fail-Safe: 8프레임(약 0.13초)만 정체되어도 즉각 탈출]
           const moveDist = Math.hypot(m.x - (m.lastX || m.x), m.y - (m.lastY || m.y));
-          if (moveDist < 2.5) {
+          if (moveDist < 2.0) {
             m.stuckFrames = (m.stuckFrames || 0) + 1;
-            if (m.stuckFrames > 22) { // 약 0.35초 정체 시 무조건 강제 탈출!
+            if (m.stuckFrames > 8) {
               m.stuckFrames = 0;
               m.reverseCooldown = 150;
-              
-              // 현재 구슬 위치에 따라 다음 진행 방향으로 강력 추진!
-              if (m.x > 620) {
-                // 오른쪽 코너 부근에서 갇힘 -> U턴을 돌아 왼쪽 아래로 튕김
-                m.vx = -4.5;
-                m.vy = 3.5;
-                m.y += 14;
-              } else if (m.x < 240) {
-                // 왼쪽 코너 부근에서 갇힘 -> U턴을 돌아 오른쪽 아래로 튕김
-                m.vx = 4.5;
-                m.vy = 3.5;
-                m.y += 14;
+              if (m.x > 500) {
+                m.vx = -5.2; // 왼쪽으로 슛
+                m.vy = 3.8;
+                m.y += 16;
               } else {
-                // 트랙 중간 정체 -> 아래로 슝 밀어줌
-                m.vy += 3.5;
-                m.vx += (Math.random() - 0.5) * 4.0;
+                m.vx = 5.2; // 오른쪽으로 슛
+                m.vy = 3.8;
+                m.y += 16;
               }
             }
           } else {
@@ -5713,19 +6107,17 @@
             m.reverseCooldown--;
           }
 
-          // ⚡ 역주행 스프링 충돌 물리 (무한 갇힘 해결: 위로 솟구치지 않고 아래로 감속 통과 + 3초 면역)
+          // Reverse Springs
           reverseSprings.forEach(sp => {
             if (m.reverseCooldown && m.reverseCooldown > 0) return;
-
             const dx = m.x - sp.x;
             const dy = m.y - sp.y;
             const dist = Math.hypot(dx, dy);
-
             if (dist < m.radius + sp.r) {
               sp.pulse = 1.0;
-              m.reverseCooldown = 180; // 3초간 역주행 면역으로 무한 정체 완전 탈출!
-              m.vy = 0.5 + Math.random() * 0.3; // 위로 튕기지 않고 아래로 부드럽게 감속 통과!
-              m.vx = (m.x < sp.x ? -2.8 : 2.8); // 갓길 바깥쪽으로 튕김
+              m.reverseCooldown = 180;
+              m.vy = 0.5 + Math.random() * 0.3;
+              m.vx = (m.x < sp.x ? -2.8 : 2.8);
               AudioEngine.playCorrect();
             }
           });
@@ -5754,18 +6146,42 @@
             }
           });
 
-          // Finish Line collision
-          if (m.y >= finishY && !m.arrived) {
+          // 🏁 Finish Line collision
+          // 🚨 [조기 도착 원천 차단 가드]: 반드시 마지막 16번째 도로(railNum - 1)에 진입한 구슬만 결승선 판정!
+          const isAtFinalStretch = (m.currentRailIndex || 0) >= (railNum - 1);
+          if (isAtFinalStretch && m.y >= finishY && !m.arrived) {
             m.arrived = true;
-            if (!arrivedNicknames.has(m.nickname)) {
-              arrivedNicknames.add(m.nickname);
-              arrivedParticipants.push({
-                nickname: m.nickname,
-                avatar: m.avatar,
-                rank: arrivedParticipants.length + 1
-              });
-              updateArrivalsListDOM();
-              AudioEngine.playFanfare();
+            const stat = participantStats[m.nickname];
+            if (stat) stat.arrived++;
+
+            if (winMode === 'all_clear') {
+              if (stat && stat.arrived >= stat.total && !stat.finished) {
+                stat.finished = true;
+                stat.finishRank = arrivedParticipants.length + 1;
+                arrivedParticipants.push({
+                  nickname: stat.nickname,
+                  avatar: stat.avatar,
+                  rank: stat.finishRank,
+                  total: stat.total,
+                  arrived: stat.arrived
+                });
+                updateArrivalsListDOM();
+                AudioEngine.playFanfare();
+              } else {
+                updateArrivalsListDOM();
+                AudioEngine.playTick();
+              }
+            } else {
+              if (!arrivedNicknames.has(m.nickname)) {
+                arrivedNicknames.add(m.nickname);
+                arrivedParticipants.push({
+                  nickname: m.nickname,
+                  avatar: m.avatar,
+                  rank: arrivedParticipants.length + 1
+                });
+                updateArrivalsListDOM();
+                AudioEngine.playFanfare();
+              }
             }
           }
         });
@@ -5811,15 +6227,24 @@
             overlay.style.cssText = `position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 100; background: ${isLight ? 'rgba(255, 255, 255, 0.96)' : 'rgba(15, 23, 42, 0.95)'}; border: 3px solid #0284c7; border-radius: 20px; padding: 24px 32px; text-align: center; box-shadow: 0 0 40px rgba(2, 132, 199, 0.85); width: 85%; max-width: 480px; backdrop-filter: blur(8px);`;
 
             let champ = arrivedParticipants[0];
+            let champTitle = '모든 구슬 도착 완료!';
+            let champDesc = '가장 먼저 결승선을 통과한 선착순 1등:';
+
             if (winMode === 'last') {
               champ = arrivedParticipants[arrivedParticipants.length - 1];
+              champTitle = '최후의 생존자 결정!';
+              champDesc = '끝까지 트랙을 버티며 가장 늦게 도착한 최후의 1등:';
+            } else if (winMode === 'all_clear') {
+              champ = arrivedParticipants[0];
+              champTitle = '전원 완주 챔피언 결정!';
+              champDesc = '배정된 모든 구슬을 가장 먼저 골인시킨 전원 완주 1등:';
             }
 
             overlay.innerHTML = `
               <div style="font-size: 2.5rem; margin-bottom: 8px;">${winMode === 'last' ? '🛡️' : '👑'}</div>
-              <h3 style="font-size: 1.6rem; color: #0284c7; font-weight: 900; margin: 0 0 8px 0;">${winMode === 'last' ? '최후의 생존자 결정!' : '모든 구슬 도착 완료!'}</h3>
+              <h3 style="font-size: 1.6rem; color: #0284c7; font-weight: 900; margin: 0 0 8px 0;">${champTitle}</h3>
               <p style="color: ${isLight ? '#475569' : '#e2e8f0'}; font-size: 1.05rem; margin-bottom: 18px; line-height: 1.5;">
-                ${winMode === 'last' ? '끝까지 트랙을 버티며 가장 늦게 도착한 최후의 1등:' : '가장 먼저 결승선을 통과한 선착순 1등:'}<br>
+                ${champDesc}<br>
                 <strong style="color: #0284c7; font-size: 1.35rem;">${champ?.avatar || ''} ${escapeHtml(champ?.nickname || '')}</strong>
               </p>
               <button id="btn-overlay-goto-result" class="btn btn-primary" style="font-size: 1.15rem; padding: 12px 28px; background: linear-gradient(135deg, #0284c7, #2563eb); border: none; font-weight: 900; box-shadow: 0 4px 15px rgba(2, 132, 199, 0.4); cursor: pointer;">
@@ -5829,7 +6254,7 @@
             canvasBox.appendChild(overlay);
 
             document.getElementById('btn-overlay-goto-result')?.addEventListener('click', async () => {
-              let finalResults = arrivedParticipants.slice();
+              let finalResults = [];
               if (winMode === 'last') {
                 finalResults = arrivedParticipants.slice().reverse().map((p, idx) => ({
                   nickname: p.nickname,
@@ -5957,11 +6382,21 @@
     const cardBorder = isLight ? '2px solid #cbd5e1' : '2px solid rgba(56, 189, 248, 0.3)';
     const cardShadow = isLight ? '0 25px 60px rgba(0, 0, 0, 0.08)' : '0 25px 60px rgba(0, 0, 0, 0.7), 0 0 40px rgba(56, 189, 248, 0.15)';
 
+    let titleGrad = 'linear-gradient(135deg, #ea580c, #d97706)';
+    let modeBadge = '';
+    if (winMode === 'last') {
+      titleGrad = 'linear-gradient(135deg, #10b981, #059669)';
+      modeBadge = '[최후 생존자 모드]';
+    } else if (winMode === 'all_clear') {
+      titleGrad = 'linear-gradient(135deg, #0284c7, #2563eb)';
+      modeBadge = '[전원 완주 모드]';
+    }
+
     container.innerHTML = `
       <div class="quiz-display-container" id="coin-race-result-card" style="padding: 36px 30px; max-width: 1000px; margin: 0 auto; text-align: center; background: ${cardBg}; border: ${cardBorder}; border-radius: 24px; box-shadow: ${cardShadow};">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; flex-wrap: wrap; gap: 12px;">
-          <h2 style="font-size: 2.2rem; background: ${winMode === 'last' ? 'linear-gradient(135deg, #10b981, #059669)' : 'linear-gradient(135deg, #ea580c, #d97706)'}; -webkit-background-clip: text; -webkit-text-fill-color: transparent; font-weight: 900; margin: 0;">
-            🏆 ${isMarble ? '선착순 구슬 롤러코스터' : '선착순 핑퐁 낙하'} ${winMode === 'last' ? '[최후 생존자 모드]' : ''} 최종 명예의 전당!
+          <h2 style="font-size: 2.2rem; background: ${titleGrad}; -webkit-background-clip: text; -webkit-text-fill-color: transparent; font-weight: 900; margin: 0;">
+            🏆 ${isMarble ? '선착순 구슬 롤러코스터' : '선착순 핑퐁 낙하'} ${modeBadge} 최종 명예의 전당!
           </h2>
           ${renderBgmVolumeControlHtml('coin-result')}
         </div>
@@ -5970,20 +6405,20 @@
           <div class="podium-step podium-2">
             <div style="display: flex; justify-content: center; margin-bottom: 6px;">${renderAvatarBadgeHtml(second.avatar || '🥈', 64)}</div>
             <div style="font-size: 1.2rem; font-weight: bold; color: #fff;">${escapeHtml(second.nickname || '-')}</div>
-            <div style="font-size: 1rem; color: #e2e8f0; margin-top: 4px;">${winMode === 'last' ? '🥈 서바이벌 2위' : '🥈 레이스 2위'}</div>
+            <div style="font-size: 1rem; color: #e2e8f0; margin-top: 4px;">${winMode === 'all_clear' ? '🥈 완주 2위' : (winMode === 'last' ? '🥈 서바이벌 2위' : '🥈 레이스 2위')}</div>
           </div>
 
           <div class="podium-step podium-1">
-            <div style="font-size: 1.2rem; color: #fef08a; font-weight: 900;">${winMode === 'last' ? '🛡️ 최후의 생존자 챔피언 🛡️' : '👑 레이스 챔피언 👑'}</div>
+            <div style="font-size: 1.2rem; color: #fef08a; font-weight: 900;">${winMode === 'all_clear' ? '🏁 전원 완주 챔피언 🏁' : (winMode === 'last' ? '🛡️ 최후의 생존자 챔피언 🛡️' : '👑 레이스 챔피언 👑')}</div>
             <div style="display: flex; justify-content: center; margin-bottom: 6px;">${renderAvatarBadgeHtml(first.avatar || '🥇', 84)}</div>
             <div style="font-size: 1.4rem; font-weight: 900; color: #fff;">${escapeHtml(first.nickname || '-')}</div>
-            <div style="font-size: 1.2rem; color: #fef08a; margin-top: 4px; font-weight: bold;">${winMode === 'last' ? '🥇 최후 생존 1위 우승!' : '🥇 레이스 1위 우승!'}</div>
+            <div style="font-size: 1.2rem; color: #fef08a; margin-top: 4px; font-weight: bold;">${winMode === 'all_clear' ? '🥇 전원 완주 1위 우승!' : (winMode === 'last' ? '🥇 최후 생존 1위 우승!' : '🥇 레이스 1위 우승!')}</div>
           </div>
 
           <div class="podium-step podium-3">
             <div style="display: flex; justify-content: center; margin-bottom: 6px;">${renderAvatarBadgeHtml(third.avatar || '🥉', 64)}</div>
             <div style="font-size: 1.2rem; font-weight: bold; color: #fff;">${escapeHtml(third.nickname || '-')}</div>
-            <div style="font-size: 1rem; color: #fde68a; margin-top: 4px;">${winMode === 'last' ? '🥉 서바이벌 3위' : '🥉 레이스 3위'}</div>
+            <div style="font-size: 1rem; color: #fde68a; margin-top: 4px;">${winMode === 'all_clear' ? '🥉 완주 3위' : (winMode === 'last' ? '🥉 서바이벌 3위' : '🥉 레이스 3위')}</div>
           </div>
         </div>
 
@@ -5997,7 +6432,7 @@
                 <span class="player-name" style="${isLight ? 'color: #0f172a;' : ''}">${escapeHtml(r.nickname)}</span>
               </div>
               <div style="font-weight: 900; color: ${idx === 0 ? '#f59e0b' : (isLight ? '#64748b' : '#38bdf8')}; font-size: 1.1rem;">
-                ${idx === 0 ? (winMode === 'last' ? '🛡️ 최후의 1등' : '🏆 우승') : `${idx + 1}위`}
+                ${idx === 0 ? (winMode === 'all_clear' ? '🏁 전원 완주 1위' : (winMode === 'last' ? '🛡️ 최후의 1등' : '🏆 우승')) : `${idx + 1}위`}
               </div>
             </div>
           `).join('')}
