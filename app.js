@@ -468,13 +468,24 @@
     return questions.some(q => isScoringQuestion(q));
   }
 
-  function getOrCreateStudentId() {
-    let id = sessionStorage.getItem('class_quiz_student_id');
-    if (!id) {
-      id = 'std_' + Math.random().toString(36).substring(2, 9);
-      sessionStorage.setItem('class_quiz_student_id', id);
+  function setStudentIdForRoom(roomId, id) {
+    if (!id) return;
+    sessionStorage.setItem('class_quiz_student_id', id);
+    if (roomId) {
+      try { localStorage.setItem(`class_quiz_student_id_${roomId}`, id); } catch (e) {}
     }
     state.studentId = id;
+  }
+
+  function getOrCreateStudentId(roomId = state.roomId) {
+    let id = sessionStorage.getItem('class_quiz_student_id');
+    if (!id && roomId) {
+      try { id = localStorage.getItem(`class_quiz_student_id_${roomId}`); } catch (e) {}
+    }
+    if (!id) {
+      id = 'std_' + Math.random().toString(36).substring(2, 9);
+    }
+    setStudentIdForRoom(roomId, id);
     return id;
   }
 
@@ -597,7 +608,7 @@
 
   async function checkFirebaseCloudConnection() {
     try {
-      const probeUrl = getFirebaseRestUrl('_connection_probe');
+      const probeUrl = getFirebaseRestUrl('rooms/_connection_probe');
       const res = await fetch(probeUrl, { method: 'GET' });
       if (res.status === 200 || res.status === 204) {
         firebaseCloudStatus = 'connected';
@@ -625,7 +636,7 @@
         homeBadge.style.background = 'rgba(239, 68, 68, 0.2)';
         homeBadge.style.borderColor = '#ef4444';
         homeBadge.style.color = '#fca5a5';
-        homeBadge.innerHTML = '🔴 클라우드 DB 권한 만료 (규칙 .read: true, .write: true 설정 필요 - 클릭)';
+        homeBadge.innerHTML = '🔴 클라우드 DB 권한 만료 (규칙 rooms 허용 설정 필요 - 클릭)';
       } else if (firebaseCloudStatus === 'offline') {
         homeBadge.style.background = 'rgba(245, 158, 11, 0.2)';
         homeBadge.style.borderColor = '#f59e0b';
@@ -873,28 +884,98 @@
   }
 
   async function joinParticipant(roomId, studentId, nickname, avatar = '🐶') {
-    const pData = { nickname, avatar, joinedAt: Date.now(), score: 0 };
-    
+    const cleanNick = (nickname || '').trim();
+    const localRoom = getLocalRoom(roomId) || {};
+    const memRoom = (state.roomId === roomId && state.roomData) ? state.roomData : {};
+    const currentStatus = memRoom.meta?.status || localRoom.meta?.status || 'LOBBY';
+    const existingParticipants = { ...(localRoom.participants || {}), ...(memRoom.participants || {}) };
+
+    // 1. 기존 참여자(동일 studentId 또는 동일 닉네임)인지 확인 -> 기존 정보 그대로 복구
+    let targetId = studentId;
+    let existingData = existingParticipants[studentId] || null;
+    if (!existingData && cleanNick) {
+      const matchedId = Object.keys(existingParticipants).find(pid => {
+        const p = existingParticipants[pid];
+        return p && (p.nickname || '').trim() === cleanNick;
+      });
+      if (matchedId) {
+        targetId = matchedId;
+        existingData = existingParticipants[matchedId];
+      }
+    }
+
+    if (existingData) {
+      setStudentIdForRoom(roomId, targetId);
+      const restoredData = {
+        ...existingData,
+        nickname: existingData.nickname || cleanNick,
+        avatar: existingData.avatar || avatar,
+        rejoinedAt: Date.now()
+      };
+      const current = getLocalRoom(roomId) || { meta: {}, questions: [], participants: {}, responses: {} };
+      if (!current.participants) current.participants = {};
+      current.participants[targetId] = restoredData;
+      saveLocalRoom(roomId, current);
+
+      if (state.roomId === roomId && state.roomData) {
+        if (!state.roomData.participants) state.roomData.participants = {};
+        state.roomData.participants[targetId] = restoredData;
+      }
+
+      if (db) {
+        try {
+          await db.ref(`rooms/${roomId}/participants/${targetId}`).set(restoredData);
+        } catch (e) {
+          await putFirebaseRest(`rooms/${roomId}/participants/${targetId}`, restoredData);
+        }
+      } else {
+        await putFirebaseRest(`rooms/${roomId}/participants/${targetId}`, restoredData);
+      }
+      return { studentId: targetId, isRestored: true, score: restoredData.score || 0, data: restoredData };
+    }
+
+    // 2. 신규 참여자: 퀴즈 진행 중(LOBBY 아님) 입장 시 현재 참여자 점수 중 최하점으로 시작
+    let initialScore = 0;
+    const isMidGame = currentStatus !== 'LOBBY';
+    if (isMidGame) {
+      const scores = Object.values(existingParticipants)
+        .map(p => Number(p && p.score))
+        .filter(s => !Number.isNaN(s));
+      if (scores.length > 0) {
+        initialScore = Math.min(...scores);
+      }
+    }
+
+    setStudentIdForRoom(roomId, targetId);
+    const pData = {
+      nickname: cleanNick,
+      avatar,
+      joinedAt: Date.now(),
+      score: initialScore,
+      ...(isMidGame ? { lateJoin: true } : {})
+    };
+
     // 로컬 즉시 동기화
     const current = getLocalRoom(roomId) || { meta: {}, questions: [], participants: {}, responses: {} };
     if (!current.participants) current.participants = {};
-    current.participants[studentId] = pData;
+    current.participants[targetId] = pData;
     saveLocalRoom(roomId, current);
 
     if (state.roomId === roomId && state.roomData) {
       if (!state.roomData.participants) state.roomData.participants = {};
-      state.roomData.participants[studentId] = pData;
+      state.roomData.participants[targetId] = pData;
     }
 
     if (db) {
       try {
-        await db.ref(`rooms/${roomId}/participants/${studentId}`).set(pData);
+        await db.ref(`rooms/${roomId}/participants/${targetId}`).set(pData);
       } catch (e) {
-        await putFirebaseRest(`rooms/${roomId}/participants/${studentId}`, pData);
+        await putFirebaseRest(`rooms/${roomId}/participants/${targetId}`, pData);
       }
     } else {
-      await putFirebaseRest(`rooms/${roomId}/participants/${studentId}`, pData);
+      await putFirebaseRest(`rooms/${roomId}/participants/${targetId}`, pData);
     }
+    return { studentId: targetId, isRestored: false, score: initialScore, data: pData };
   }
 
   async function updateRoomMeta(roomId, partialMeta) {
@@ -992,16 +1073,18 @@
 
     const updates = {};
     Object.keys(scoresMap).forEach(sid => {
-      updates[`rooms/${roomId}/participants/${sid}/score`] = scoresMap[sid];
+      updates[`${sid}/score`] = scoresMap[sid];
     });
-    if (db) {
-      try {
-        await db.ref().update(updates);
-      } catch (e) {
-        await patchFirebaseRest('', updates);
+    if (Object.keys(updates).length > 0) {
+      if (db) {
+        try {
+          await db.ref(`rooms/${roomId}/participants`).update(updates);
+        } catch (e) {
+          await patchFirebaseRest(`rooms/${roomId}/participants`, updates);
+        }
+      } else {
+        await patchFirebaseRest(`rooms/${roomId}/participants`, updates);
       }
-    } else {
-      await patchFirebaseRest('', updates);
     }
   }
 
@@ -2476,7 +2559,7 @@
   }
 
   function initStudentFlow(app) {
-    const studentId = getOrCreateStudentId();
+    getOrCreateStudentId(state.roomId);
 
     app.innerHTML = `
       <div class="mobile-view">
@@ -2499,7 +2582,7 @@
       const statusEl = document.getElementById('student-connect-status');
       if (statusEl) {
         if (firebaseCloudStatus === 'unauthorized') {
-          statusEl.innerHTML = `<span style="color: #f87171; font-weight: bold;">⚠️ 교사 PC의 파이어베이스 클라우드 DB 규칙이 만료되었습니다.<br>선생님께 화면의 [규칙 설정]을 확인해 달라고 말씀해 주세요.</span>`;
+          statusEl.innerHTML = `<span style="color: #f87171; font-weight: bold;">⚠️ 교사 PC의 파이어베이스 클라우드 DB 규칙(rooms 읽기/쓰기)이 만료되었거나 차단되었습니다.<br>선생님께 화면의 [규칙 설정]을 확인해 달라고 말씀해 주세요.</span>`;
         } else {
           statusEl.innerHTML = `선생님 컴퓨터에서 퀴즈 방 생성을 완료할 때까지 대기 중입니다.<br>잠시만 기다려 주세요...`;
         }
@@ -2512,13 +2595,14 @@
       hasLoaded = true;
       clearTimeout(timeoutTimer);
       state.roomData = roomData;
-      const myParticipant = roomData.participants && roomData.participants[studentId];
+      const activeStudentId = state.studentId || getOrCreateStudentId(state.roomId);
+      const myParticipant = roomData.participants && roomData.participants[activeStudentId];
       if (myParticipant) {
         state.nickname = myParticipant.nickname;
-        renderStudentPadView(app, roomData, state.roomId, studentId, state.nickname, myParticipant.avatar);
+        renderStudentPadView(app, roomData, state.roomId, activeStudentId, state.nickname, myParticipant.avatar);
       } else {
         if (!document.getElementById('student-join-card')) {
-          renderStudentJoinView(app, studentId);
+          renderStudentJoinView(app, activeStudentId);
         }
       }
     });
@@ -2526,6 +2610,8 @@
 
   function renderStudentJoinView(app, studentId) {
     let selectedAvatar = '🐶';
+    const currentStatus = state.roomData?.meta?.status || 'LOBBY';
+    const isMidGame = currentStatus !== 'LOBBY';
     app.innerHTML = `
       <div class="mobile-view">
         <div style="text-align: center; margin-bottom: 20px;">
@@ -2533,7 +2619,14 @@
         </div>
         <div class="mobile-card" id="student-join-card">
           <h2 style="font-size: 1.6rem; margin-bottom: 6px;">환영합니다! 👋</h2>
-          <p style="color: var(--text-muted); font-size: 0.95rem; margin-bottom: 16px;">닉네임과 캐릭터 아바타를 선택해 주세요.</p>
+          <p style="color: var(--text-muted); font-size: 0.95rem; margin-bottom: ${isMidGame ? '10px' : '16px'};">닉네임과 캐릭터 아바타를 선택해 주세요.</p>
+          ${isMidGame ? `
+            <div style="background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.4); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; font-size: 0.84rem; color: #bae6fd; line-height: 1.45; text-align: left;">
+              💡 <strong>퀴즈 진행 중입니다!</strong><br>
+              • 튕겨 나간 기존 참여자: 이전 닉네임 입력 시 <strong>기존 점수·기록 복구</strong><br>
+              • 새로 중간 참여: 현재 참여자 중 <strong>최하점 점수</strong>로 시작
+            </div>
+          ` : ''}
 
           <div style="font-size: 0.9rem; font-weight: bold; text-align: left; margin-bottom: 6px; color: var(--text-muted);">아바타 선택:</div>
           <div id="avatar-grid" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px;">
@@ -2580,7 +2673,11 @@
       const nick = inputNick.value.trim();
       if (!nick) return alert('닉네임을 입력해 주세요!');
       state.nickname = nick;
-      await joinParticipant(state.roomId, studentId, nick, selectedAvatar);
+      const res = await joinParticipant(state.roomId, studentId, nick, selectedAvatar);
+      if (res && res.studentId && state.roomData) {
+        state.nickname = res.data?.nickname || nick;
+        renderStudentPadView(app, state.roomData, state.roomId, res.studentId, state.nickname, res.data?.avatar || selectedAvatar);
+      }
     };
 
     btnJoin.addEventListener('click', doJoin);
@@ -3372,6 +3469,69 @@
     return '';
   }
 
+  function openLateJoinQrModal(roomId) {
+    const existing = document.getElementById('late-join-qr-modal');
+    if (existing) existing.remove();
+
+    const joinUrl = getStudentJoinUrl(roomId);
+    const isFileProtocol = !joinUrl;
+
+    const modal = document.createElement('div');
+    modal.id = 'late-join-qr-modal';
+    modal.className = 'modal-overlay';
+    modal.style.zIndex = '9999';
+    modal.innerHTML = `
+      <div class="modal-box" style="max-width: 440px; text-align: center; padding: 26px 24px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+          <span class="room-badge" style="font-size: 1rem;">PIN : ${roomId}</span>
+          <button id="btn-close-late-qr-x" class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.9rem;">✕</button>
+        </div>
+        <h3 style="font-size: 1.45rem; color: #38bdf8; margin-bottom: 6px;">📱 퀴즈 중간 참여 / 재입장 QR</h3>
+        <p style="font-size: 0.86rem; color: var(--text-muted); margin-bottom: 16px; line-height: 1.5;">
+          • 튕겨 나간 학생: 이전 닉네임으로 접속 시 <strong>기존 점수·기록 복구</strong><br>
+          • 새로 참여하는 학생: 현재 참여자 중 <strong>최하점 점수</strong>로 시작
+        </p>
+        ${isFileProtocol ? `
+          <div style="background: rgba(245, 158, 11, 0.15); border: 1.5px solid #f59e0b; border-radius: 12px; padding: 16px; margin-bottom: 16px; color: #fde68a; font-size: 0.9rem; line-height: 1.5;">
+            ⚠️ 현재 로컬 파일(file://)로 열려 있어 QR 생성이 제한됩니다.<br>
+            웹 배포 주소(Vercel 등)를 설정해 주세요.
+          </div>
+        ` : `
+          <div id="late-join-qr-box" style="display: inline-block; background: #ffffff; padding: 14px; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); margin-bottom: 14px;"></div>
+          <div style="display: flex; align-items: center; gap: 6px; background: rgba(15, 23, 42, 0.8); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; margin-bottom: 16px;">
+            <input type="text" readonly value="${escapeHtml(joinUrl)}" style="flex: 1; background: transparent; border: none; color: #cbd5e1; font-size: 0.8rem; outline: none;">
+            <button id="btn-copy-late-qr-url" class="btn btn-outline-sm" style="padding: 4px 10px; font-size: 0.8rem; white-space: nowrap;">📋 복사</button>
+          </div>
+        `}
+        <button id="btn-close-late-qr" class="btn btn-primary" style="width: 100%; font-weight: bold;">닫기 (퀴즈 화면으로)</button>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    if (!isFileProtocol && window.QRCode) {
+      const qrBox = document.getElementById('late-join-qr-box');
+      if (qrBox) {
+        new window.QRCode(qrBox, { text: joinUrl, width: 220, height: 220 });
+      }
+    }
+
+    const closeModal = () => modal.remove();
+    document.getElementById('btn-close-late-qr')?.addEventListener('click', closeModal);
+    document.getElementById('btn-close-late-qr-x')?.addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeModal();
+    });
+    document.getElementById('btn-copy-late-qr-url')?.addEventListener('click', () => {
+      navigator.clipboard?.writeText(joinUrl).then(() => {
+        const btn = document.getElementById('btn-copy-late-qr-url');
+        if (btn) {
+          btn.textContent = '✅ 복사됨';
+          setTimeout(() => { btn.textContent = '📋 복사'; }, 1500);
+        }
+      });
+    });
+  }
+
   let timerInterval = null;
   let activeTimerQIndex = -1;
 
@@ -3500,6 +3660,8 @@
     if (currentDisplayCard && renderedStatus === status && renderedQIdx === qIndex) {
       const respEl = document.getElementById('resp-count');
       if (respEl) respEl.textContent = responseCount;
+      const partEl = document.getElementById('participant-count');
+      if (partEl) partEl.textContent = participantCount;
 
       const btnResults = document.getElementById('btn-toggle-results');
       if (btnResults) {
@@ -3526,6 +3688,7 @@
             <div class="quiz-top-bar-left">
               <span class="room-badge">Q ${qIndex + 1} / ${questions.length}</span>
               <button id="btn-go-home-display" class="btn btn-secondary" style="font-weight: bold; padding: 6px 14px; font-size: 0.9rem;">🏠 메인으로</button>
+              <button id="btn-open-late-qr" class="btn btn-secondary" style="font-weight: bold; padding: 6px 12px; font-size: 0.88rem; border: 1px solid rgba(56,189,248,0.45); color: #38bdf8;">📱 중간참여 QR</button>
               <select id="select-theme-display" class="select-theme-dropdown" style="padding: 6px 12px; border-radius: 8px; background: #1e293b; color: #fff; border: 1px solid var(--border); font-size: 0.9rem; font-weight: bold; cursor: pointer;">
                 <option value="tv" ${getSavedTheme() === 'tv' ? 'selected' : ''}>📺 스마트 TV</option>
                 <option value="chalkboard" ${getSavedTheme() === 'chalkboard' ? 'selected' : ''}>🧹 초록 칠판</option>
@@ -3542,7 +3705,7 @@
               </button>
               ${renderBgmVolumeControlHtml('host-display')}
               <div style="font-size: 1.25rem; font-weight: bold; color: #38bdf8; white-space: nowrap;">
-                제출 인원: <span id="resp-count">${responseCount}</span> / ${participantCount}명
+                제출 인원: <span id="resp-count">${responseCount}</span> / <span id="participant-count">${participantCount}</span>명
               </div>
             </div>
           </div>
@@ -3586,10 +3749,10 @@
                 const parts = snapshot.val() || {};
                 const updates = {};
                 Object.keys(parts).forEach(pid => {
-                  updates[`rooms/${state.roomId}/participants/${pid}/score`] = 0;
+                  updates[`${pid}/score`] = 0;
                 });
                 if (Object.keys(updates).length > 0) {
-                  await db.ref().update(updates);
+                  await db.ref(`rooms/${state.roomId}/participants`).update(updates);
                 }
               } catch (e) {}
             } else {
@@ -3602,6 +3765,7 @@
         }
       });
       document.getElementById('select-theme-display')?.addEventListener('change', (e) => setTheme(e.target.value));
+      document.getElementById('btn-open-late-qr')?.addEventListener('click', () => openLateJoinQrModal(roomId));
 
       document.getElementById('btn-toggle-results')?.addEventListener('click', () => {
         state.hideResults = !state.hideResults;
@@ -3797,6 +3961,7 @@
           </div>
 
           <div style="display: flex; justify-content: center; gap: 16px; margin-top: 28px; flex-wrap: wrap;">
+            <button class="btn btn-secondary" id="btn-open-late-qr-rank" style="font-size: 1.05rem; padding: 12px 18px; border: 1px solid rgba(56,189,248,0.45); color: #38bdf8;">📱 중간참여 QR</button>
             <button class="btn btn-secondary" id="btn-back-to-answer" style="font-size: 1.05rem; padding: 12px 22px;">📊 학생 응답 분포 다시보기</button>
             ${isLastQ ? `
               <button class="btn btn-primary" id="btn-show-ceremony" style="font-size: 1.25rem; padding: 15px 38px; background: linear-gradient(135deg, #f59e0b, #d97706); font-weight: 900; box-shadow: 0 4px 15px rgba(245, 158, 11, 0.4); border: none; cursor: pointer;">
@@ -3812,6 +3977,7 @@
       </div>
     `;
 
+    document.getElementById('btn-open-late-qr-rank')?.addEventListener('click', () => openLateJoinQrModal(roomId));
     document.getElementById('btn-back-to-answer')?.addEventListener('click', () => {
       updateRoomMeta(roomId, { status: 'SHOW_ANSWER' });
     });
