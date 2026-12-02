@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#172554"/>
+      <stop offset="100%" stop-color="#090d16"/>
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <linearGradient id="boltGrad" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="50%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#f97316"/>
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="3.5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- 둥근 앱 아이콘 배경 -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bgGrad)" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="3"/>
+
+  <!-- 은은한 상단 광택 -->
+  <path d="M32 8 H96 C109 8 120 19 120 32 V42 C90 52 38 52 8 42 V32 C8 19 19 8 32 8 Z" fill="#ffffff" fill-opacity="0.06"/>
+
+  <!-- 퀴즈 Q 말풍선 링 -->
+  <circle cx="62" cy="64" r="35" fill="none" stroke="url(#ringGrad)" stroke-width="11" stroke-linecap="round" filter="url(#glow)"/>
+  <!-- Q 꼬리 -->
+  <path d="M81 83 L98 99" stroke="url(#ringGrad)" stroke-width="11" stroke-linecap="round"/>
+
+  <!-- 중앙 라이브 번개 심볼 -->
+  <path d="M68 29 L43 68 H61 L55 99 L85 58 H66 Z" fill="url(#boltGrad)" stroke="#ffffff" stroke-opacity="0.5" stroke-width="1.5" stroke-linejoin="round" filter="url(#glow)"/>
+
+  <!-- 우측 상단 라이브(LIVE) 포인트 도트 -->
+  <circle cx="101" cy="27" r="7" fill="#10b981" stroke="#090d16" stroke-width="2.5"/>
+</svg>

@@ -1,0 +1,17 @@
+{
+  "name": "클래스 라이브 퀴즈 (Class Live Quiz)",
+  "short_name": "라이브퀴즈",
+  "description": "교실 전자칠판과 학생 스마트폰이 실시간 연동되는 수업 퀴즈 웹앱",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#090d16",
+  "theme_color": "#090d16",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

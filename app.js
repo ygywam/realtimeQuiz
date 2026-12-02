@@ -1690,7 +1690,10 @@
     const localRooms = getMyLocalQuizRooms();
     app.innerHTML = `
       <div class="home-container">
-        <h1 class="home-title">⚡ 클래스 라이브 퀴즈</h1>
+        <h1 class="home-title" style="display: inline-flex; align-items: center; justify-content: center; gap: 12px;">
+          <img src="./favicon.svg" alt="클래스 라이브 퀴즈 아이콘" style="width: 1.08em; height: 1.08em; border-radius: 22%; box-shadow: 0 6px 18px rgba(56, 189, 248, 0.35); flex-shrink: 0;">
+          <span>클래스 라이브 퀴즈</span>
+        </h1>
         <p class="home-subtitle">전자칠판과 학생 스마트폰을 실시간으로 잇는 반응형 퀴즈</p>
 
         <div style="margin-bottom: 25px; display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap;">
