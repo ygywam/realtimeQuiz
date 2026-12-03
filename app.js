@@ -446,7 +446,9 @@
     isDemo: false,
     hideResults: true,
     showWrongWordcloud: false,
-    showShortNicknames: false
+    showShortNicknames: false,
+    showLateQr: false,
+    lateQrQIndex: -1
   };
 
   let currentEditingQuestions = null;
@@ -3472,67 +3474,68 @@
     return '';
   }
 
-  function openLateJoinQrModal(roomId) {
-    const existing = document.getElementById('late-join-qr-modal');
+  function removeFloatingLateQrPanel() {
+    const existing = document.getElementById('late-join-qr-floating');
     if (existing) existing.remove();
+  }
 
-    const joinUrl = getStudentJoinUrl(roomId);
+  function mountQrIntoContainer(qrBoxEl, joinUrl, size = 168) {
+    if (!qrBoxEl || !joinUrl || !window.QRCode) return;
+    if (qrBoxEl.dataset.qrRendered === joinUrl) return;
+    qrBoxEl.innerHTML = '';
+    new window.QRCode(qrBoxEl, { text: joinUrl, width: size, height: size });
+    qrBoxEl.dataset.qrRendered = joinUrl;
+  }
+
+  function renderLateJoinQrInnerHtml(roomId, joinUrl, closeBtnId, qrBoxId, copyBtnId, isCompact = true) {
     const isFileProtocol = !joinUrl;
-
-    const modal = document.createElement('div');
-    modal.id = 'late-join-qr-modal';
-    modal.className = 'modal-overlay';
-    modal.style.zIndex = '9999';
-    modal.innerHTML = `
-      <div class="modal-box" style="max-width: 440px; text-align: center; padding: 26px 24px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-          <span class="room-badge" style="font-size: 1rem;">PIN : ${roomId}</span>
-          <button id="btn-close-late-qr-x" class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.9rem;">✕</button>
-        </div>
-        <h3 style="font-size: 1.45rem; color: #38bdf8; margin-bottom: 6px;">📱 퀴즈 중간 참여 / 재입장 QR</h3>
-        <p style="font-size: 0.86rem; color: var(--text-muted); margin-bottom: 16px; line-height: 1.5;">
-          • 튕겨 나간 학생: 이전 닉네임으로 접속 시 <strong>기존 점수·기록 복구</strong><br>
-          • 새로 참여하는 학생: 현재 참여자 중 <strong>최하점 점수</strong>로 시작
-        </p>
-        ${isFileProtocol ? `
-          <div style="background: rgba(245, 158, 11, 0.15); border: 1.5px solid #f59e0b; border-radius: 12px; padding: 16px; margin-bottom: 16px; color: #fde68a; font-size: 0.9rem; line-height: 1.5;">
-            ⚠️ 현재 로컬 파일(file://)로 열려 있어 QR 생성이 제한됩니다.<br>
-            웹 배포 주소(Vercel 등)를 설정해 주세요.
-          </div>
-        ` : `
-          <div id="late-join-qr-box" style="display: inline-block; background: #ffffff; padding: 14px; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); margin-bottom: 14px;"></div>
-          <div style="display: flex; align-items: center; gap: 6px; background: rgba(15, 23, 42, 0.8); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; margin-bottom: 16px;">
-            <input type="text" readonly value="${escapeHtml(joinUrl)}" style="flex: 1; background: transparent; border: none; color: #cbd5e1; font-size: 0.8rem; outline: none;">
-            <button id="btn-copy-late-qr-url" class="btn btn-outline-sm" style="padding: 4px 10px; font-size: 0.8rem; white-space: nowrap;">📋 복사</button>
-          </div>
-        `}
-        <button id="btn-close-late-qr" class="btn btn-primary" style="width: 100%; font-weight: bold;">닫기 (퀴즈 화면으로)</button>
+    return `
+      <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; margin-bottom: 8px;">
+        <span class="room-badge" style="font-size: 0.85rem; padding: 3px 10px;">PIN : ${roomId}</span>
+        <button type="button" id="${closeBtnId}" class="btn btn-secondary" style="padding: 2px 8px; font-size: 0.82rem; line-height: 1.3;">✕</button>
       </div>
+      <div style="font-size: 1rem; font-weight: 900; color: #38bdf8; margin-bottom: 4px;">📱 중간 참여 / 재입장 QR</div>
+      <div style="font-size: 0.76rem; color: var(--text-muted); margin-bottom: 10px; line-height: 1.4;">
+        기존 닉네임 = 점수 복구<br>신규 참여 = 현재 최하점 시작
+      </div>
+      ${isFileProtocol ? `
+        <div style="background: rgba(245, 158, 11, 0.15); border: 1px solid #f59e0b; border-radius: 10px; padding: 10px; color: #fde68a; font-size: 0.78rem; line-height: 1.4;">
+          ⚠️ 로컬 파일(file://)에서는<br>웹 주소 설정 후 QR이 생성됩니다.
+        </div>
+      ` : `
+        <div id="${qrBoxId}" style="display: inline-block; background: #ffffff; padding: ${isCompact ? '10px' : '12px'}; border-radius: 14px; box-shadow: 0 6px 18px rgba(0,0,0,0.35); margin-bottom: 10px;"></div>
+        <button type="button" id="${copyBtnId}" class="btn btn-outline-sm" style="width: 100%; padding: 6px 10px; font-size: 0.8rem; font-weight: bold;">📋 참여 링크 복사</button>
+      `}
     `;
-    document.body.appendChild(modal);
+  }
 
-    if (!isFileProtocol && window.QRCode) {
-      const qrBox = document.getElementById('late-join-qr-box');
-      if (qrBox) {
-        new window.QRCode(qrBox, { text: joinUrl, width: 220, height: 220 });
-      }
+  function toggleFloatingLateQrPanel(roomId) {
+    const existing = document.getElementById('late-join-qr-floating');
+    if (existing) {
+      existing.remove();
+      return;
     }
 
-    const closeModal = () => modal.remove();
-    document.getElementById('btn-close-late-qr')?.addEventListener('click', closeModal);
-    document.getElementById('btn-close-late-qr-x')?.addEventListener('click', closeModal);
-    modal.addEventListener('click', (e) => {
-      if (e.target === modal) closeModal();
-    });
-    document.getElementById('btn-copy-late-qr-url')?.addEventListener('click', () => {
-      navigator.clipboard?.writeText(joinUrl).then(() => {
-        const btn = document.getElementById('btn-copy-late-qr-url');
-        if (btn) {
-          btn.textContent = '✅ 복사됨';
-          setTimeout(() => { btn.textContent = '📋 복사'; }, 1500);
-        }
+    const joinUrl = getStudentJoinUrl(roomId);
+    const panel = document.createElement('div');
+    panel.id = 'late-join-qr-floating';
+    panel.style.cssText = 'position: fixed; right: 20px; bottom: 20px; width: 236px; z-index: 9999; background: rgba(15, 23, 42, 0.96); backdrop-filter: blur(10px); border: 2px solid rgba(56, 189, 248, 0.65); border-radius: 18px; padding: 14px; text-align: center; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);';
+    panel.innerHTML = renderLateJoinQrInnerHtml(roomId, joinUrl, 'btn-close-late-qr-float', 'late-join-qr-float-box', 'btn-copy-late-qr-float', true);
+    document.body.appendChild(panel);
+
+    if (joinUrl) {
+      mountQrIntoContainer(document.getElementById('late-join-qr-float-box'), joinUrl, 162);
+      document.getElementById('btn-copy-late-qr-float')?.addEventListener('click', () => {
+        navigator.clipboard?.writeText(joinUrl).then(() => {
+          const btn = document.getElementById('btn-copy-late-qr-float');
+          if (btn) {
+            btn.textContent = '✅ 링크 복사됨';
+            setTimeout(() => { btn.textContent = '📋 참여 링크 복사'; }, 1500);
+          }
+        });
       });
-    });
+    }
+    document.getElementById('btn-close-late-qr-float')?.addEventListener('click', removeFloatingLateQrPanel);
   }
 
   let timerInterval = null;
@@ -3619,6 +3622,7 @@
     if (status === 'FINISHED') {
       if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
       activeTimerQIndex = -1;
+      removeFloatingLateQrPanel();
       if (container.querySelector('#final-podium-container')) return;
       renderLeaderboardView(container, roomData, isTeacherControl);
       return;
@@ -3627,6 +3631,7 @@
     if (status === 'COIN_RACE_LOBBY') {
       if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
       activeTimerQIndex = -1;
+      removeFloatingLateQrPanel();
       const existingLobbyCard = container.querySelector('#coin-race-lobby-card');
       const currentRenderedRaceType = existingLobbyCard ? existingLobbyCard.dataset.racetype : null;
       if (existingLobbyCard && currentRenderedRaceType === (roomData.meta?.raceType || 'pinball')) return;
@@ -3649,10 +3654,19 @@
     if (status === 'COIN_RACE_RESULT') {
       if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
       activeTimerQIndex = -1;
+      removeFloatingLateQrPanel();
       if (container.querySelector('#coin-race-result-card')) return;
       renderCoinRaceResultView(container, roomData, roomId, isTeacherControl);
       return;
     }
+
+    removeFloatingLateQrPanel();
+    const isOpinionBoardQ = currentQ.type === 'postit' || currentQ.type === 'wordcloud';
+    if (state.lateQrQIndex !== qIndex) {
+      state.lateQrQIndex = qIndex;
+      state.showLateQr = isOpinionBoardQ && status === 'PLAYING';
+    }
+    const joinUrl = getStudentJoinUrl(roomId);
 
     const currentDisplayCard = document.getElementById('host-display-card');
     const renderedStatus = currentDisplayCard ? currentDisplayCard.dataset.status : '';
@@ -3691,7 +3705,7 @@
             <div class="quiz-top-bar-left">
               <span class="room-badge">Q ${qIndex + 1} / ${questions.length}</span>
               <button id="btn-go-home-display" class="btn btn-secondary" style="font-weight: bold; padding: 6px 14px; font-size: 0.9rem;">🏠 메인으로</button>
-              <button id="btn-open-late-qr" class="btn btn-secondary" style="font-weight: bold; padding: 6px 12px; font-size: 0.88rem; border: 1px solid rgba(56,189,248,0.45); color: #38bdf8;">📱 중간참여 QR</button>
+              <button id="btn-open-late-qr" class="btn btn-secondary" style="font-weight: bold; padding: 6px 12px; font-size: 0.88rem; border: 1px solid rgba(56,189,248,0.45); color: #38bdf8; background: ${state.showLateQr ? 'rgba(56,189,248,0.22)' : ''};">${state.showLateQr ? '📱 QR 숨기기' : '📱 중간참여 QR'}</button>
               <select id="select-theme-display" class="select-theme-dropdown" style="padding: 6px 12px; border-radius: 8px; background: #1e293b; color: #fff; border: 1px solid var(--border); font-size: 0.9rem; font-weight: bold; cursor: pointer;">
                 <option value="tv" ${getSavedTheme() === 'tv' ? 'selected' : ''}>📺 스마트 TV</option>
                 <option value="chalkboard" ${getSavedTheme() === 'chalkboard' ? 'selected' : ''}>🧹 초록 칠판</option>
@@ -3717,8 +3731,13 @@
             ${currentQ.imageUrl ? `<div style="text-align: center; margin-top: 14px;"><img src="${currentQ.imageUrl}" style="max-height: 280px; max-width: 100%; border-radius: 12px; box-shadow: 0 8px 20px rgba(0,0,0,0.4);"></div>` : ''}
             ${currentQ.isDoublePoints ? `<div style="color: #fbbf24; font-size: 1.15rem; font-weight: bold; margin-top: 8px;">⚡ 점수 2배 이벤트 문항!</div>` : ''}
           </div>
-          <div id="display-main-content" style="flex: 1; display: flex; flex-direction: column;" data-resphash="${JSON.stringify(responses) + '_' + status + '_' + state.hideResults + '_' + state.showWrongWordcloud + '_' + state.showShortNicknames + '_' + (currentQ.chartStyle || '')}">
-            ${renderQuestionContent(currentQ, responses, status, participants)}
+          <div style="flex: 1; display: flex; gap: 20px; align-items: stretch; flex-wrap: wrap;">
+            <div id="display-main-content" style="flex: 1; min-width: 280px; display: flex; flex-direction: column;" data-resphash="${JSON.stringify(responses) + '_' + status + '_' + state.hideResults + '_' + state.showWrongWordcloud + '_' + state.showShortNicknames + '_' + (currentQ.chartStyle || '')}">
+              ${renderQuestionContent(currentQ, responses, status, participants)}
+            </div>
+            <aside id="late-join-qr-aside" style="display: ${state.showLateQr ? 'flex' : 'none'}; flex-direction: column; align-items: center; justify-content: flex-start; width: 242px; flex-shrink: 0; background: rgba(15, 23, 42, 0.78); border: 1.5px solid rgba(56, 189, 248, 0.5); border-radius: 18px; padding: 16px 14px; text-align: center; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); align-self: flex-start;">
+              ${renderLateJoinQrInnerHtml(roomId, joinUrl, 'btn-close-late-qr-aside', 'late-join-qr-aside-box', 'btn-copy-late-qr-aside', true)}
+            </aside>
           </div>
           <div style="display: flex; justify-content: flex-end; gap: 16px; margin-top: 16px; flex-wrap: wrap;">
             ${status === 'PLAYING' ? `<button class="btn btn-danger" id="btn-force-finish">${isUnlimited ? '⏹️ 응답 마감 및 의견 공유' : '⏹️ 응답 마감 및 이번 문제 점수 공개'}</button>` : ''}
@@ -3768,7 +3787,44 @@
         }
       });
       document.getElementById('select-theme-display')?.addEventListener('change', (e) => setTheme(e.target.value));
-      document.getElementById('btn-open-late-qr')?.addEventListener('click', () => openLateJoinQrModal(roomId));
+
+      const syncAsideQrUi = () => {
+        const asideEl = document.getElementById('late-join-qr-aside');
+        const toggleBtn = document.getElementById('btn-open-late-qr');
+        if (asideEl) {
+          asideEl.style.display = state.showLateQr ? 'flex' : 'none';
+        }
+        if (toggleBtn) {
+          toggleBtn.textContent = state.showLateQr ? '📱 QR 숨기기' : '📱 중간참여 QR';
+          toggleBtn.style.background = state.showLateQr ? 'rgba(56,189,248,0.22)' : '';
+        }
+        if (state.showLateQr && joinUrl) {
+          mountQrIntoContainer(document.getElementById('late-join-qr-aside-box'), joinUrl, 170);
+        }
+      };
+
+      if (state.showLateQr && joinUrl) {
+        mountQrIntoContainer(document.getElementById('late-join-qr-aside-box'), joinUrl, 170);
+      }
+
+      document.getElementById('btn-open-late-qr')?.addEventListener('click', () => {
+        state.showLateQr = !state.showLateQr;
+        syncAsideQrUi();
+      });
+      document.getElementById('btn-close-late-qr-aside')?.addEventListener('click', () => {
+        state.showLateQr = false;
+        syncAsideQrUi();
+      });
+      document.getElementById('btn-copy-late-qr-aside')?.addEventListener('click', () => {
+        if (!joinUrl) return;
+        navigator.clipboard?.writeText(joinUrl).then(() => {
+          const btn = document.getElementById('btn-copy-late-qr-aside');
+          if (btn) {
+            btn.textContent = '✅ 링크 복사됨';
+            setTimeout(() => { btn.textContent = '📋 참여 링크 복사'; }, 1500);
+          }
+        });
+      });
 
       document.getElementById('btn-toggle-results')?.addEventListener('click', () => {
         state.hideResults = !state.hideResults;
@@ -3980,7 +4036,7 @@
       </div>
     `;
 
-    document.getElementById('btn-open-late-qr-rank')?.addEventListener('click', () => openLateJoinQrModal(roomId));
+    document.getElementById('btn-open-late-qr-rank')?.addEventListener('click', () => toggleFloatingLateQrPanel(roomId));
     document.getElementById('btn-back-to-answer')?.addEventListener('click', () => {
       updateRoomMeta(roomId, { status: 'SHOW_ANSWER' });
     });
